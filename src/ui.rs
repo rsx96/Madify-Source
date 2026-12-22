@@ -89,6 +89,10 @@ enum Kind {
     AddMark { title: HWND, url: HWND },
     /// Dialog ganti nama grup tab, dengan satu kotak isian.
     Rename { edit: HWND, group: u8 },
+    /// Panel shields satu situs.
+    Shield { host: String, count: u64, on: bool },
+    /// Pilih data yang akan dihapus: riwayat, cookie dan data situs, cache.
+    ClearData { hist: bool, cookie: bool, cache: bool },
 }
 
 pub struct Pop {
@@ -521,6 +525,11 @@ impl App {
             let marked = self.marks.iter().any(|m| m.url == url);
             let (g, col) = if marked { ("\u{E735}", ac) } else { ("\u{E734}", k.dim) };
             self.button(&c, rect(o.right - s(34), o.top + s(3), s(28), s(28)), g, Hit::Star, true, Some(col));
+        }
+        if page == Page::Web {
+            let on = self.shields_on(&url);
+            let col = if on { ac } else { k.dim };
+            self.button(&c, rect(o.right - s(62), o.top + s(3), s(28), s(28)), "\u{EA18}", Hit::Shield, true, Some(col));
         }
 
         self.offer_w = 0;
@@ -1069,6 +1078,18 @@ impl App {
                 y += rh + gap;
                 self.button_row(&c, row(y), "\u{E894}", "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Madify", "Hapus data", 1, false);
                 y += rh + gap;
+                if !self.set.shields_off.is_empty() {
+                    let card = rect(x, y, w, s(46 + self.set.shields_off.len() as i32 * 34));
+                    self.card(&c, &card, 0.0);
+                    c.text(tr("Situs yang dibebaskan"), &rect(x + s(18), y + s(10), w - s(36), s(22)), &self.fonts.bold, k.text, LEFT);
+                    for i in 0..self.set.shields_off.len() {
+                        let host = self.set.shields_off[i].clone();
+                        let ry = y + s(36) + i as i32 * s(34);
+                        c.text(&host, &rect(x + s(18), ry, w - s(90), s(28)), &self.fonts.ui, k.dim, LEFT);
+                        self.button(&c, rect(x + w - s(46), ry - s(2), s(30), s(30)), "\u{E711}", Hit::ShieldAllow(i), true, None);
+                    }
+                    y = card.bottom + gap;
+                }
             }
             4 => {
                 self.pick_row(&c, row(y), "\u{F2B7}", "Bahasa", "Bahasa halaman web ikut berubah setelah Madify dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
@@ -1486,7 +1507,7 @@ impl App {
             },
             _ => match i {
                 0 => self.modals.push(Modal::ConfirmClearHistory),
-                1 => self.modals.push(Modal::ConfirmClearData),
+                1 => self.modals.push(Modal::ClearData),
                 2 => self.open_page(Page::Memory),
                 3 => {
                     let _ = std::process::Command::new("explorer.exe").arg(&self.dir).spawn();
@@ -1677,6 +1698,17 @@ impl App {
                     ];
                     self.open_menu(v, 280, 2, Some(Hit::Meter));
                 }
+                Modal::Shield => {
+                    let t = &self.tabs[self.active];
+                    let host = store::site_key(&t.url).unwrap_or_else(|| host_of(&t.url).to_string());
+                    let count = t.view.as_ref().map_or(0, |v| v.blocked());
+                    let on = self.shields_on(&t.url);
+                    let (w, h) = (self.s(430), self.s(188));
+                    let mut r = RECT::default();
+                    let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
+                    let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
+                    self.show_pop(Pop { kind: Kind::Shield { host, count, on }, sel: 1, tag: 0, w, h }, p);
+                }
                 Modal::TabMenu(id, muted) => {
                     let mut v = vec![
                         item("\u{E8C8}", "Duplikat tab", "", Some(Ev::Duplicate(id))),
@@ -1813,12 +1845,13 @@ impl App {
                 Modal::ConfirmClearHistory => {
                     self.open_ask("Hapus semua riwayat? Tindakan ini tidak bisa dibatalkan.".into(), "Hapus", Some(Ev::ClearHistory), true)
                 }
-                Modal::ConfirmClearData => self.open_ask(
-                    "Hapus semua cookie, cache, dan data situs? Kamu akan keluar dari semua akun di Madify.".into(),
-                    "Hapus",
-                    Some(Ev::ClearData),
-                    true,
-                ),
+                Modal::ClearData => {
+                    let (w, h) = (self.s(430), self.s(286));
+                    let mut r = RECT::default();
+                    let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
+                    let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
+                    self.show_pop(Pop { kind: Kind::ClearData { hist: false, cookie: false, cache: false }, sel: 3, tag: 0, w, h }, p);
+                }
                 other => self.modals.push(other),
             }
         }
@@ -2017,6 +2050,19 @@ impl App {
                 let b = self.ask_buttons(p);
                 (0..2).find(|i| hit(&b[*i as usize], x, y)).unwrap_or(-1)
             }
+            Kind::Shield { .. } => {
+                let b = self.ask_buttons(p);
+                (0..2).find(|i| hit(&b[*i as usize], x, y)).unwrap_or(-1)
+            }
+            Kind::ClearData { .. } => {
+                let s = |v: i32| self.s(v);
+                let rows = [rect(s(20), s(54), p.w - s(40), s(32)), rect(s(20), s(90), p.w - s(40), s(32)), rect(s(20), s(126), p.w - s(40), s(32))];
+                if let Some(i) = (0..3).find(|i| hit(&rows[*i], x, y)) {
+                    return i as i32;
+                }
+                let b = self.ask_buttons(p);
+                (0..2).find(|i| hit(&b[*i as usize], x, y)).map_or(-1, |i| i as i32 + 3)
+            }
         }
     }
 
@@ -2089,6 +2135,46 @@ impl App {
             self.pop_closed = None;
             return;
         }
+        if let Some(Kind::Shield { .. }) = self.pop.as_ref().map(|p| &p.kind) {
+            self.close_pop();
+            self.pop_closed = None;
+            match at {
+                0 => self.toggle_shields(),
+                1 => self.handle(Ev::Section(3)),
+                _ => {}
+            }
+            return;
+        }
+        if let Some(Kind::ClearData { .. }) = self.pop.as_ref().map(|p| &p.kind) {
+            match at {
+                0..=2 => {
+                    if let Some(p) = self.pop.as_mut() {
+                        p.sel = at;
+                        match (&mut p.kind, at) {
+                            (Kind::ClearData { hist, .. }, 0) => *hist = !*hist,
+                            (Kind::ClearData { cookie, .. }, 1) => *cookie = !*cookie,
+                            (Kind::ClearData { cache, .. }, 2) => *cache = !*cache,
+                            _ => {}
+                        }
+                    }
+                    let _ = unsafe { InvalidateRect(Some(self.menu), None, false) };
+                }
+                3 => self.close_pop(),
+                4 => {
+                    let (h, c, k) = match self.pop.as_ref().map(|p| &p.kind) {
+                        Some(Kind::ClearData { hist, cookie, cache }) => (*hist, *cookie, *cache),
+                        _ => (false, false, false),
+                    };
+                    if h || c || k {
+                        self.close_pop();
+                        self.pop_closed = None;
+                        post(Ev::ClearData(h, c, k));
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
         let ev = match self.pop.as_mut().map(|p| &mut p.kind) {
             Some(Kind::Menu(v)) => v.get_mut(at as usize).and_then(|i| i.ev.take()),
             Some(Kind::Ask(_, _, ev, _)) if at == 1 => ev.take(),
@@ -2139,6 +2225,11 @@ impl App {
                 }
                 Kind::Ask(.., cancel) => p.sel = if *cancel { 1 - p.sel.clamp(0, 1) } else { 1 },
                 Kind::AddMark { .. } | Kind::Rename { .. } => p.sel = 1 - p.sel.clamp(0, 1),
+                Kind::Shield { .. } => p.sel = 1 - p.sel.clamp(0, 1),
+                Kind::ClearData { .. } => {
+                    let d = if VIRTUAL_KEY(vk) == VK_UP || VIRTUAL_KEY(vk) == VK_LEFT { 4 } else { 1 };
+                    p.sel = (p.sel + d) % 5;
+                }
             },
             _ => return,
         }
@@ -2275,6 +2366,63 @@ impl App {
                         c.round(&b[i], s(19), op(k.hover));
                     }
                     c.text(tr(if i == 1 { "Simpan" } else { "Batal" }), &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
+                }
+            }
+            Kind::Shield { host, count, on } => {
+                c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
+                c.text(tr("Shields"), &rect(s(20), s(16), p.w - s(40), s(26)), &self.fonts.title, k.text, LEFT);
+                c.text(host, &rect(s(22), s(48), p.w - s(44), s(22)), &self.fonts.bold, k.text, LEFT);
+                let label = if *on { trf("{} iklan dan pelacak diblokir", &[count]) } else { tr("Shields mati untuk situs ini").to_string() };
+                c.text(&label, &rect(s(22), s(70), p.w - s(44), s(20)), &self.fonts.small, k.dim, LEFT);
+                let b = self.ask_buttons(p);
+                for i in 0..2 {
+                    let sel = p.sel == i as i32;
+                    if sel {
+                        c.round2(&inset(&b[i], -s(3)), s(22), 0x60 << 24 | ga & 0xffffff, 0x60 << 24 | gb & 0xffffff);
+                    }
+                    if i == 1 {
+                        c.round2(&b[i], s(19), ga, gb);
+                    } else {
+                        c.round(&b[i], s(19), op(k.hover));
+                    }
+                    let text = match (i, *on) {
+                        (0, true) => tr("Matikan"),
+                        (0, false) => tr("Hidupkan"),
+                        _ => tr("Pengaturan"),
+                    };
+                    c.text(text, &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
+                }
+            }
+            Kind::ClearData { hist, cookie, cache } => {
+                c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
+                c.text(tr("Hapus data"), &rect(s(20), s(16), p.w - s(40), s(26)), &self.fonts.title, k.text, LEFT);
+                let rows = [("Riwayat", *hist), ("Cookie dan data situs", *cookie), ("Cache", *cache)];
+                for (i, (label, on)) in rows.iter().enumerate() {
+                    let r = rect(s(20), s(54) + i as i32 * s(36), p.w - s(40), s(32));
+                    if p.sel == i as i32 {
+                        c.round(&inset(&r, -s(2)), s(9), op(k.hover));
+                    }
+                    let bx = rect(r.left, r.top + s(7), s(18), s(18));
+                    c.round(&bx, s(5), if *on { ga } else { op(k.hover) });
+                    if *on {
+                        c.text("\u{E73E}", &bx, &self.fonts.tiny, 0xffffff, CENTER);
+                    }
+                    c.text(tr(label), &RECT { left: r.left + s(30), ..r }, &self.fonts.ui, k.text, LEFT);
+                }
+                let b = self.ask_buttons(p);
+                let any = *hist || *cookie || *cache;
+                for i in 0..2 {
+                    let sel = p.sel == i as i32 + 3;
+                    if sel {
+                        c.round2(&inset(&b[i], -s(3)), s(22), 0x60 << 24 | ga & 0xffffff, 0x60 << 24 | gb & 0xffffff);
+                    }
+                    if i == 1 && any {
+                        c.round2(&b[i], s(19), ga, gb);
+                    } else {
+                        c.round(&b[i], s(19), op(k.hover));
+                    }
+                    let fg = if i == 1 { if any { 0xffffff } else { k.dim } } else { k.text };
+                    c.text(if i == 1 { tr("Hapus data") } else { tr("Batal") }, &b[i], &self.fonts.semi, fg, CENTER);
                 }
             }
             Kind::Ask(text, ok, ev, cancel) => {

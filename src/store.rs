@@ -46,6 +46,8 @@ pub struct Settings {
     pub welcomed: bool,
     /// Tab berjajar ke bawah di sisi kiri.
     pub side_tabs: bool,
+    /// Host yang shields-nya dimatikan pengguna.
+    pub shields_off: Vec<String>,
 }
 
 impl Default for Settings {
@@ -69,6 +71,7 @@ impl Default for Settings {
             updates: true,
             welcomed: false,
             side_tabs: false,
+            shields_off: Vec::new(),
         }
     }
 }
@@ -312,6 +315,11 @@ pub fn site_key(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// Benar bila situs URL ini dibebaskan dari pemblokir iklan.
+pub fn shields_allowed(off: &[String], url: &str) -> bool {
+    site_key(url).is_some_and(|k| off.iter().any(|h| h == &k))
+}
+
 /// Domain iklan dan pelacak pihak ketiga. Memblokirnya menghemat memori dan kuota.
 pub const BLOCKED: &[&str] = &[
     "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
@@ -451,6 +459,11 @@ mod tests {
         assert_eq!(site_key("file:///C:/x.html"), None);
         assert_eq!(site_key("madify://home"), None);
         assert_eq!(site_key(""), None);
+        let off = vec!["example.com".to_string()];
+        assert!(shields_allowed(&off, "https://www.Example.com:8080/x"));
+        assert!(!shields_allowed(&off, "https://other.com"));
+        assert!(!shields_allowed(&[], "https://example.com"));
+        assert!(!shields_allowed(&off, "madify://home"));
     }
 
     #[test]

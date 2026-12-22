@@ -376,3 +376,11 @@ Ukuran asli|Actual size|Tamaño real|实际大小
 {} dipulihkan dari salinan terakhir.|{} was restored from the last copy.|Se restauró {} desde la última copia.|已从上一份副本恢复 {}。
 {} rusak dan direset. Salinannya disimpan.|{} was damaged and reset. A copy was kept.|{} estaba dañado y se reinició. Se guardó una copia.|{} 已损坏并重置，副本已保留。
 {} tidak bisa dibaca.|{} could not be read.|No se pudo leer {}.|无法读取 {}。
+Shields|Shields|Protección|防护
+Shields mati untuk situs ini|Shields are off for this site|La protección está desactivada en este sitio|此站点的防护已关闭
+Situs yang dibebaskan|Exempted sites|Sitios exceptuados|已豁免的网站
+Hidupkan|Turn on|Activar|开启
+Tab Bara tidak menyimpan pengaturan shields.|Ember tabs do not keep shield settings.|Las pestañas Brasa no guardan la configuración de protección.|余烬标签页不会保存防护设置。
+Cookie dan data situs|Cookies and site data|Cookies y datos de sitios|Cookie 和网站数据
+Cache|Cache|Caché|缓存
+Sebagian data situs gagal dihapus.|Some site data could not be cleared.|No se pudieron borrar todos los datos de sitios.|部分网站数据未能清除。

@@ -118,7 +118,10 @@ pub enum Ev {
     Wallpaper(String),
     PickedImage(PathBuf),
     ClearHistory,
-    ClearData,
+    /// Hapus data terpilih: riwayat, cookie dan data situs, cache.
+    ClearData(bool, bool, bool),
+    /// Hasil penghapusan data situs oleh mesin web.
+    Cleared(bool),
     Cmd(Cmd),
     Go(String),
     Size(bool),
@@ -195,12 +198,14 @@ pub enum Modal {
     AskExt(String, crate::crx::Info),
     AskExtGone(String),
     Meter,
+    Shield,
     PickImage,
     Msg(String),
     ConfirmClose(u64),
     ConfirmQuit,
     ConfirmClearHistory,
-    ConfirmClearData,
+    /// Pilih data yang akan dihapus.
+    ClearData,
     Private,
     Destroy,
 }
@@ -209,6 +214,7 @@ pub enum Modal {
 enum Hit {
     Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
     Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
+    ShieldAllow(usize),
     Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
     Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
 }
@@ -1415,6 +1421,10 @@ impl App {
                     }
                     self.tabs[i].url = url;
                     self.apply_zoom(i, false);
+                    self.apply_shields(i);
+                    if let Some(v) = self.tabs[i].view.as_ref() {
+                        v.reset_blocked();
+                    }
                     if !new_doc {
                         self.visit(i);
                     }
@@ -1610,13 +1620,26 @@ impl App {
                 self.scroll = 0;
                 self.save_all();
             }
-            Ev::ClearData => match self.tabs.iter().filter(|t| t.burn.is_none()).find_map(|t| t.view.as_ref()) {
-                Some(v) => {
-                    v.clear_data();
-                    self.modals.push(Modal::Msg(tr("Cookie, cache, dan data situs dihapus.").into()));
+            Ev::ClearData(hist, cookies, cache) => {
+                if hist {
+                    self.history.clear();
+                    self.closed.clear();
+                    self.scroll = 0;
+                    self.history_dirty = true;
+                    self.save_all();
                 }
-                None => self.modals.push(Modal::Msg(tr("Buka satu situs dulu, lalu coba lagi. Mesin web sedang tidak menyala.").into())),
-            },
+                if cookies || cache {
+                    match self.tabs.iter().filter(|t| t.burn.is_none()).find_map(|t| t.view.as_ref()) {
+                        Some(v) => v.clear_data(cookies, cache),
+                        None if !hist => self.modals.push(Modal::Msg(tr("Buka satu situs dulu, lalu coba lagi. Mesin web sedang tidak menyala.").into())),
+                        None => {}
+                    }
+                }
+            }
+            Ev::Cleared(ok) => {
+                let msg = if ok { tr("Cookie, cache, dan data situs dihapus.") } else { tr("Sebagian data situs gagal dihapus.") };
+                self.modals.push(Modal::Msg(msg.into()));
+            }
             Ev::Cmd(c) => self.command(c),
             Ev::Go(t) => {
                 let u = store::resolve(&t, self.set.engine);
@@ -1936,6 +1959,7 @@ impl App {
                     self.sync_exts();
                 }
                 self.apply_zoom(i, true);
+                self.apply_shields(i);
                 let t = &mut self.tabs[i];
                 if let Some(v) = &t.view {
                     v.go(&url);
@@ -2265,6 +2289,7 @@ impl App {
         unsafe {
             let _ = SetWindowTextW(self.find_edit, &HSTRING::from(""));
             self.sync();
+            let _ = SetForegroundWindow(self.find_hwnd);
             let _ = SetFocus(Some(self.find_edit));
             let _ = SendMessageW(self.find_edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
         }
@@ -2419,6 +2444,53 @@ impl App {
         }
     }
 
+    // ---- shields per situs ----
+
+    fn shields_on(&self, url: &str) -> bool {
+        self.set.adblock && !store::shields_allowed(&self.set.shields_off, url)
+    }
+
+    /// Samakan keadaan shields dan skrip kosmetik satu tab dengan pengaturannya.
+    fn apply_shields(&mut self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let on = self.shields_on(&t.url);
+        if let Some(v) = &t.view {
+            v.set_shields(on);
+            v.set_allow(&self.set.shields_off);
+        }
+    }
+
+    /// Nyalakan atau matikan shields untuk situs tab aktif, lalu muat ulang halamannya.
+    fn toggle_shields(&mut self) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        if t.page != Page::Web {
+            return;
+        }
+        if t.burn.is_some() {
+            self.modals.push(Modal::Msg(tr("Tab Bara tidak menyimpan pengaturan shields.").into()));
+            return;
+        }
+        let Some(key) = store::site_key(&t.url) else { return };
+        let on = self.shields_on(&t.url);
+        let at = self.set.shields_off.iter().position(|h| h == &key);
+        match (on, at) {
+            (true, None) => self.set.shields_off.push(key.clone()),
+            (false, Some(n)) => {
+                self.set.shields_off.remove(n);
+            }
+            _ => {}
+        }
+        for i in 0..self.tabs.len() {
+            if store::site_key(&self.tabs[i].url).as_deref() == Some(key.as_str()) {
+                self.apply_shields(i);
+            }
+        }
+        if let Some(v) = self.tabs[self.active].view.as_ref() {
+            v.reload();
+        }
+        self.save_settings();
+    }
+
     // ---- tata letak ----
 
     /// Samakan jendela anak (kotak alamat, halaman web) dengan state.
@@ -2449,7 +2521,7 @@ impl App {
         }
         let o = self.omni_rect(r.right);
         let h = self.s(19);
-        let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(72) - self.offer_w);
+        let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(100) - self.offer_w);
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
             let want = !self.bar_hidden();
@@ -2631,7 +2703,29 @@ impl App {
             },
             Hit::Meter => self.modals.push(Modal::Meter),
             Hit::Burn => self.command(Cmd::Burn),
-            Hit::Shield => self.handle(Ev::Section(3)),
+            Hit::Shield => {
+                if self.cur().page == Page::Web {
+                    self.modals.push(Modal::Shield);
+                } else {
+                    self.handle(Ev::Section(3));
+                }
+            }
+            Hit::ShieldAllow(i) => {
+                if i < self.set.shields_off.len() {
+                    let host = self.set.shields_off.remove(i);
+                    for j in 0..self.tabs.len() {
+                        if store::site_key(&self.tabs[j].url).as_deref() == Some(host.as_str()) {
+                            self.apply_shields(j);
+                        }
+                    }
+                    if store::site_key(&self.cur().url).as_deref() == Some(host.as_str()) {
+                        if let Some(v) = self.cur().view.as_ref() {
+                            v.reload();
+                        }
+                    }
+                    self.save_settings();
+                }
+            }
             Hit::Nav(i) => {
                 self.section = i;
                 self.scroll = 0;

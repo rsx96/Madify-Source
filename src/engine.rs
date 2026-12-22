@@ -3,9 +3,10 @@
 use crate::app::{key_to_cmd, post, Ev, ExtEv};
 use crate::gfx::Image;
 use crate::store::{is_blocked, BLOCKED};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::path::Path;
+use std::rc::Rc;
 use windows::Win32::System::Com::IStream;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -163,6 +164,10 @@ pub struct View {
     /// API pencarian pasti (WebView2 baru); None di runtime lama, diganti skrip halaman.
     find: Option<ICoreWebView2Find>,
     find_opts: Option<ICoreWebView2FindOptions>,
+    /// Shields menyala untuk halaman ini, jumlah yang diblokir, dan id skrip pembersih kosmetik.
+    shield: Rc<Cell<bool>>,
+    blocked: Rc<Cell<u64>>,
+    shield_script: Rc<RefCell<String>>,
     pub suspended: bool,
 }
 
@@ -179,7 +184,16 @@ impl View {
         let web = unsafe { ctl.CoreWebView2()? };
         let find = web.cast::<ICoreWebView2_28>().ok().and_then(|w| unsafe { w.Find().ok() });
         let find_opts = env.cast::<ICoreWebView2Environment15>().ok().and_then(|e| unsafe { e.CreateFindOptions().ok() });
-        let v = Self { ctl, web, find, find_opts, suspended: false };
+        let v = Self {
+            ctl,
+            web,
+            find,
+            find_opts,
+            shield: Rc::new(Cell::new(true)),
+            blocked: Rc::new(Cell::new(0)),
+            shield_script: Rc::new(RefCell::new(String::new())),
+            suspended: false,
+        };
         v.hook(env, id)?;
         v.watch_find(id);
         let _ = v.zoom_input();
@@ -362,6 +376,8 @@ impl View {
                 }
             }
             let env = env.clone();
+            let shield = self.shield.clone();
+            let blocked = self.blocked.clone();
             web.add_WebResourceRequested(
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, a| {
                     let Some(a) = a else { return Ok(()) };
@@ -369,6 +385,7 @@ impl View {
                     a.ResourceContext(&mut ctx)?;
                     let req = a.Request()?;
                     if ADBLOCK.get()
+                        && shield.get()
                         && ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
                         && is_blocked(&read(|p| req.Uri(p)))
                     {
@@ -379,6 +396,7 @@ impl View {
                             &HSTRING::new(),
                         )?;
                         a.SetResponse(&r)?;
+                        blocked.set(blocked.get() + 1);
                         BLOCK_COUNT.set(BLOCK_COUNT.get() + 1);
                     }
                     Ok(())
@@ -441,10 +459,7 @@ impl View {
             let d3 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STOREFIX), &d3)?;
             // Pembersih iklan untuk YouTube dan Spotify, bagian dari pemblokir iklan.
-            if ADBLOCK.get() {
-                let d2 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-                self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN), &d2)?;
-            }
+            // Dipasang lewat `set_allow` supaya daftar situs yang dibebaskan ikut terbaca.
             let meta = serde_json::json!({
                 "userAgent": ua,
                 "userAgentMetadata": {
@@ -539,11 +554,26 @@ impl View {
             let _ = unsafe { w.OpenDefaultDownloadDialog() };
         }
     }
-    pub fn clear_data(&self) {
-        unsafe {
-            if let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile2>()) {
-                let _ = p.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))));
+    pub fn clear_data(&self, cookies: bool, cache: bool) {
+        let mut kinds = 0i32;
+        if cookies {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0;
+        }
+        if cache {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0;
+        }
+        if kinds == 0 {
+            return;
+        }
+        let done = ClearBrowsingDataCompletedHandler::create(Box::new(|hr| {
+            post(Ev::Cleared(hr.is_ok()));
+            Ok(())
+        }));
+        match self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }).and_then(|p| p.cast::<ICoreWebView2Profile2>()) {
+            Ok(p) => {
+                let _ = unsafe { p.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS(kinds), &done) };
             }
+            Err(_) => post(Ev::Cleared(false)),
         }
     }
     pub fn print(&self) {
@@ -729,6 +759,36 @@ impl View {
     pub fn set_zoom(&self, z: f64) {
         let _ = unsafe { self.ctl.SetZoomFactor(z.clamp(0.3, 4.0)) };
     }
+    /// Nyalakan atau matikan pemblokir untuk halaman ini saja.
+    pub fn set_shields(&self, on: bool) {
+        self.shield.set(on);
+    }
+    pub fn blocked(&self) -> u64 {
+        self.blocked.get()
+    }
+    pub fn reset_blocked(&self) {
+        self.blocked.set(0);
+    }
+    /// Pasang ulang skrip pembersih kosmetik dengan daftar situs yang dibebaskan.
+    /// Dipanggil sebelum halaman dimuat, jadi dokumen berikutnya langsung memakai daftar baru.
+    pub fn set_allow(&self, off: &[String]) {
+        unsafe {
+            let old = self.shield_script.replace(String::new());
+            if !old.is_empty() {
+                let _ = self.web.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old));
+            }
+            if !ADBLOCK.get() {
+                return;
+            }
+            let list = serde_json::to_string(off).unwrap_or_else(|_| "[]".into());
+            let held = self.shield_script.clone();
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
+                *held.borrow_mut() = id;
+                Ok(())
+            }));
+            let _ = self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN.replace("__OFF__", &list)), &done);
+        }
+    }
     /// Ctrl+roda tetikus di halaman dikirim balik lewat pesan jendela, bukan diperbesar oleh mesin.
     fn zoom_input(&self) -> Res<()> {
         unsafe {
@@ -800,7 +860,8 @@ try{await v.requestPictureInPicture();return 'on'}catch(e){return String(e)}})()
 /// pemutar membacanya, lalu lewati sisa iklan yang sempat muncul. Iklan audio Spotify tidak bisa
 /// dihapus dari sini karena bercampur dengan lagu di saluran yang sama; slot iklannya disembunyikan.
 const ADCLEAN: &str = r#"(()=>{try{
-var h=location.hostname,yt=/(^|\.)youtube(-nocookie)?\.com$/.test(h),sp=/(^|\.)spotify\.com$/.test(h);
+var h=location.hostname.replace(/^www\./,""),yt=/(^|\.)youtube(-nocookie)?\.com$/.test(h),sp=/(^|\.)spotify\.com$/.test(h);
+if(__OFF__.includes(h))return;
 if(yt){
  var scrub=function(o){if(!o||typeof o!=="object")return o;delete o.adPlacements;delete o.adSlots;delete o.playerAds;delete o.adBreakHeartbeatParams;if(o.playerResponse)scrub(o.playerResponse);return o;};
  var has=function(r){return r&&typeof r==="object"&&(r.adPlacements||r.adSlots||r.playerAds||r.playerResponse);};
