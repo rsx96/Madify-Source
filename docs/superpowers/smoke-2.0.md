@@ -61,6 +61,14 @@ $env:MADIFY_DATA = "$env:TEMP\madify-smoke"
 - [ ] Up/Down move the selection, Enter opens it, Esc closes.
 - [ ] Clicking a row opens it; clicking outside closes the palette.
 
+## Lists
+
+- [ ] History and Bookmarks pages show a search field; typing filters rows live.
+- [ ] The X button or Esc clears the filter and returns focus to the page.
+- [ ] A query with no matches shows "No results".
+- [ ] Right-click a bookmark → Ubah bookmark edits its title and URL; a duplicate URL is not added.
+- [ ] Settings → Umum → Ekspor bookmark writes an HTML file that another browser can import.
+
 ## Data trust
 
 - [ ] Corrupt a data JSON (write `{rusak` into `bookmark.json`), start Madify: a notice appears once, a `bookmark.json.rusak-*` copy is kept, and the app still starts.
