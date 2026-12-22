@@ -1915,6 +1915,7 @@ impl App {
         let (title, url) = (mk(self.s(50)), mk(self.s(120)));
         for e in [title, url] {
             unsafe { SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+            crate::input::attach(e, crate::input::Role::Dialog);
         }
         self.show_pop(Pop { kind: Kind::AddMark { title, url }, sel: 1, tag: 0, w, h }, p);
         let _ = unsafe { SetFocus(Some(title)) };
@@ -1937,6 +1938,7 @@ impl App {
             ).unwrap_or_default()
         };
         let hs = HSTRING::from(name);
+        crate::input::attach(edit, crate::input::Role::Dialog);
         unsafe {
             let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
             let _ = SendMessageW(edit, WM_SETTEXT, None, Some(LPARAM(hs.as_ptr() as isize)));
@@ -2103,6 +2105,18 @@ impl App {
         self.pop_closed = None;
         if let Some(ev) = ev {
             post(ev);
+        }
+    }
+
+    pub(super) fn dlg_key(&mut self, vk: u16) {
+        let is_dlg = self.pop.as_ref().is_some_and(|p| matches!(p.kind, Kind::AddMark { .. } | Kind::Rename { .. }));
+        if !is_dlg {
+            return;
+        }
+        match VIRTUAL_KEY(vk) {
+            VK_RETURN => self.pop_choose(1),
+            VK_ESCAPE => self.close_pop(),
+            _ => {}
         }
     }
 

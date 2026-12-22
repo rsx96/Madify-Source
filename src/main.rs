@@ -6,6 +6,7 @@ mod crx;
 mod engine;
 mod gfx;
 mod google;
+mod input;
 mod lang;
 mod scene;
 mod shell;
@@ -150,6 +151,7 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
         WINDOW_EX_STYLE(0), w!("EDIT"), None, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         0, 0, 10, 10, Some(hwnd), Some(HMENU(1 as _)), Some(inst), None,
     )?;
+    input::attach(edit, input::Role::Address);
     let popup = CreateWindowExW(
         WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, POPUP, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
     )?;
@@ -439,6 +441,16 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             let _ = EndPaint(hwnd, &ps);
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_CTLCOLOREDIT => {
+            let (fg, bg, brush) = app::EDIT_COLORS.get();
+            if brush.is_invalid() {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            let dc = HDC(wp.0 as _);
+            SetTextColor(dc, fg);
+            SetBkColor(dc, bg);
+            return LRESULT(brush.0 as isize);
+        }
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
             dispatch(Ev::PopMove(x, y));

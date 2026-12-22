@@ -355,3 +355,8 @@ Lipat grup|Collapse group|Contraer grupo|折叠分组
 Buka grup|Expand group|Expandir grupo|展开分组
 Keluarkan dari grup|Remove from group|Quitar del grupo|移出分组
 Nama grup|Group name|Nombre del grupo|分组名称
+Urungkan|Undo|Deshacer|撤销
+Potong|Cut|Cortar|剪切
+Salin|Copy|Copiar|复制
+Tempel|Paste|Pegar|粘贴
+Pilih semua|Select all|Seleccionar todo|全选

@@ -152,6 +152,7 @@ pub enum Ev {
     PopMove(i32, i32),
     PopClick(i32, i32),
     PopKey(u16),
+    DlgKey(u16),
     PopBlur,
     DlNew(u64, ICoreWebView2DownloadOperation),
     DlTick,
@@ -1579,6 +1580,10 @@ impl App {
             Ev::PopClick(x, y) => self.pop_click(x, y),
             Ev::PopKey(k) => {
                 self.pop_key(k);
+                paint = false;
+            }
+            Ev::DlgKey(k) => {
+                self.dlg_key(k);
                 paint = false;
             }
             Ev::PopBlur => {
