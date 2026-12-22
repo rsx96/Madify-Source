@@ -232,6 +232,17 @@ pub fn host_of(url: &str) -> &str {
     host.split(':').next().unwrap_or("")
 }
 
+/// Kunci situs untuk mengingat zoom: host http/https tanpa "www." dan port.
+pub fn site_key(url: &str) -> Option<String> {
+    let lower = url.trim().to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return None;
+    }
+    let host = host_of(&lower);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!host.is_empty()).then(|| host.to_string())
+}
+
 /// Domain iklan dan pelacak pihak ketiga. Memblokirnya menghemat memori dan kuota.
 pub const BLOCKED: &[&str] = &[
     "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
@@ -360,6 +371,17 @@ mod tests {
         assert_eq!(suggest("YOU", &m, &h, 7).len(), 2);
         assert_eq!(suggest("you", &m, &h, 1).len(), 1);
         assert!(suggest("  ", &m, &h, 7).is_empty());
+    }
+
+    #[test]
+    fn kunci_situs() {
+        assert_eq!(site_key("https://www.Example.com:8080/a?b=1").as_deref(), Some("example.com"));
+        assert_eq!(site_key("http://example.com").as_deref(), Some("example.com"));
+        assert_eq!(site_key("https://sub.www.example.com/x").as_deref(), Some("sub.www.example.com"));
+        assert_eq!(site_key("https://www.www.example.com").as_deref(), Some("www.example.com"));
+        assert_eq!(site_key("file:///C:/x.html"), None);
+        assert_eq!(site_key("madify://home"), None);
+        assert_eq!(site_key(""), None);
     }
 
     #[test]

@@ -158,6 +158,10 @@ pub enum Ev {
     FindTyped,
     FindKey(u16),
     FindClick(i32, i32),
+    /// Roda tetikus dengan Ctrl di halaman: +1 memperbesar, -1 memperkecil.
+    ZoomWheel(i32),
+    /// Label zoom di layar sudah cukup lama tampil.
+    BadgeEnd,
     PopBlur,
     DlNew(u64, ICoreWebView2DownloadOperation),
     DlTick,
@@ -265,6 +269,8 @@ struct Tab {
     pinned: bool,
     /// Grup warna, 0 = tanpa grup, 1..=6 = warna.
     group: u8,
+    /// Situs yang zoomnya terakhir diterapkan ke tab ini.
+    zoom_host: String,
 }
 
 impl Tab {
@@ -340,6 +346,11 @@ pub struct App {
     find_index: i32,
     find_exact: bool,
     find_bad: bool,
+    /// Zoom per situs, dan label persentase yang sedang tampil.
+    zoom: HashMap<String, f64>,
+    zoom_dirty: bool,
+    badge: Option<f64>,
+    toast: HWND,
     dir: PathBuf,
     private: bool,
     set: Settings,
@@ -515,6 +526,9 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { label: "Cari di halaman", keys: "Ctrl+F", cmd: Cmd::Find, chords: &[ch(VK_F, true, false, false)] },
     Shortcut { label: "Cari berikutnya", keys: "F3", cmd: Cmd::FindNext, chords: &[ch(VK_F3, false, false, false)] },
     Shortcut { label: "Cari sebelumnya", keys: "Shift+F3", cmd: Cmd::FindPrev, chords: &[ch(VK_F3, false, true, false)] },
+    Shortcut { label: "Perbesar", keys: "Ctrl+=", cmd: Cmd::ZoomIn, chords: &[ch(VK_OEM_PLUS, true, false, false), ch(VK_OEM_PLUS, true, true, false), ch(VK_ADD, true, false, false)] },
+    Shortcut { label: "Perkecil", keys: "Ctrl+-", cmd: Cmd::ZoomOut, chords: &[ch(VK_OEM_MINUS, true, false, false), ch(VK_SUBTRACT, true, false, false)] },
+    Shortcut { label: "Ukuran asli", keys: "Ctrl+0", cmd: Cmd::ZoomReset, chords: &[ch(VK_0, true, false, false), ch(VK_NUMPAD0, true, false, false)] },
 ];
 
 /// Label jumlah temuan di bilah pencarian.
@@ -532,6 +546,28 @@ pub fn find_label(count: i32, index: i32, exact: bool, bad: bool) -> String {
     }
 }
 
+/// Faktor zoom berikutnya: 0.0 kembali ke 100%, sisanya digeser dan dibatasi 30%–400%.
+pub fn zoom_target(current: f64, step: f64) -> f64 {
+    if step == 0.0 {
+        return 1.0;
+    }
+    (((current + step).clamp(0.3, 4.0)) * 100.0).round() / 100.0
+}
+
+/// Simpan zoom satu situs; 100% berarti hapus, dan daftar dibatasi 500 situs.
+pub fn zoom_map_set(map: &mut HashMap<String, f64>, host: &str, z: f64) {
+    let z = (z * 100.0).round() / 100.0;
+    if !z.is_finite() || z == 1.0 {
+        map.remove(host);
+        return;
+    }
+    map.insert(host.to_string(), z.clamp(0.3, 4.0));
+    while map.len() > 500 {
+        let Some(k) = map.keys().next().cloned() else { break };
+        map.remove(&k);
+    }
+}
+
 fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
     let want = Chord { vk, ctrl, shift, alt };
     if let Some(s) = SHORTCUTS.iter().find(|s| s.chords.contains(&want)) {
@@ -544,7 +580,7 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
 }
 
 impl App {
-    pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, find_hwnd: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
+    pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, find_hwnd: HWND, toast: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
         let mut set: Settings = load(&dir, "pengaturan.json").unwrap_or_default();
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
@@ -556,6 +592,15 @@ impl App {
                 .to_vec()
         });
         let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
+        let zoom: HashMap<String, f64> = if private {
+            HashMap::new()
+        } else {
+            load::<Vec<(String, f64)>>(&dir, "zoom.json")
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|(h, z)| !h.is_empty() && z.is_finite() && (0.3..=4.0).contains(z) && *z != 1.0)
+                .collect()
+        };
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
@@ -568,6 +613,10 @@ impl App {
             find_index: 0,
             find_exact: true,
             find_bad: false,
+            zoom,
+            zoom_dirty: false,
+            badge: None,
+            toast,
             history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
             dir,
             history_dirty: false,
@@ -806,7 +855,7 @@ impl App {
             title: if internal { String::new() } else if title.is_empty() { host_of(url).into() } else { title.into() },
             icon: self.icons.get(host_of(url)).cloned(),
             view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
-            audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
+            audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0, zoom_host: String::new(),
         });
         self.tabs.len() - 1
     }
@@ -828,6 +877,7 @@ impl App {
         self.page_full = false;
         self.hide_suggest();
         self.cur().seen = Instant::now();
+        self.apply_zoom(i, false);
         self.entered_page();
         self.focus_content();
     }
@@ -1247,6 +1297,7 @@ impl App {
                         self.tabs[i].icon = self.icons.get(host_of(&url)).cloned();
                     }
                     self.tabs[i].url = url;
+                    self.apply_zoom(i, false);
                     if !new_doc {
                         self.visit(i);
                     }
@@ -1664,6 +1715,20 @@ impl App {
                 self.find_click(x, y);
                 paint = false;
             }
+            Ev::ZoomWheel(d) => {
+                if self.cur().page == Page::Web {
+                    self.zoom_by(self.active, d as f64 * 0.1);
+                }
+                paint = false;
+            }
+            Ev::BadgeEnd => {
+                self.badge = None;
+                unsafe {
+                    let _ = ShowWindow(self.toast, SW_HIDE);
+                    let _ = KillTimer(Some(self.hwnd), 5);
+                }
+                paint = false;
+            }
             Ev::PopBlur => {
                 // Abaikan kabar basi bila menu lain sudah terbuka lagi.
                 if unsafe { GetForegroundWindow() } != self.menu {
@@ -1749,6 +1814,7 @@ impl App {
                 if normal && !std::mem::replace(&mut self.ext_synced, true) {
                     self.sync_exts();
                 }
+                self.apply_zoom(i, true);
                 let t = &mut self.tabs[i];
                 if let Some(v) = &t.view {
                     v.go(&url);
@@ -1868,7 +1934,7 @@ impl App {
                 self.set.side_tabs = !self.set.side_tabs;
                 self.save_settings();
             }
-            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::DevTools | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
+            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::DevTools => {
                 let dark = self.dark;
                 let t = self.cur();
                 match (t.page, &t.view) {
@@ -1876,12 +1942,21 @@ impl App {
                         Cmd::Pip => v.pip(t.id),
                         Cmd::Reader => v.reader(dark),
                         Cmd::Print => v.print(),
-                        Cmd::DevTools => v.open_devtools(),
-                        Cmd::ZoomIn => v.zoom(0.1),
-                        Cmd::ZoomOut => v.zoom(-0.1),
-                        _ => v.zoom(0.0),
+                        _ => v.open_devtools(),
                     },
                     _ => self.modals.push(Modal::Msg(tr("Buka halaman web dulu untuk memakai fitur ini.").into())),
+                }
+            }
+            Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
+                if self.cur().page == Page::Web && self.cur().view.is_some() {
+                    let step = match c {
+                        Cmd::ZoomIn => 0.1,
+                        Cmd::ZoomOut => -0.1,
+                        _ => 0.0,
+                    };
+                    self.zoom_by(self.active, step);
+                } else {
+                    self.modals.push(Modal::Msg(tr("Buka halaman web dulu untuk memakai fitur ini.").into()));
                 }
             }
             Cmd::Private => self.modals.push(Modal::Private),
@@ -2172,6 +2247,54 @@ impl App {
             Some(1) => self.find_next(false),
             Some(2) => self.close_find(true),
             _ => {}
+        }
+    }
+
+    // ---- zoom per situs ----
+
+    /// Terapkan zoom tersimpan untuk situs tab ini, bila host-nya berganti.
+    fn apply_zoom(&mut self, i: usize, force: bool) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let key = store::site_key(&t.url).unwrap_or_default();
+        if !force && t.zoom_host == key {
+            return;
+        }
+        let z = self.zoom.get(&key).copied().unwrap_or(1.0);
+        self.tabs[i].zoom_host = key;
+        if let Some(v) = self.tabs[i].view.as_ref() {
+            v.set_zoom(z);
+        }
+    }
+
+    fn save_zoom(&mut self) {
+        let pairs: Vec<(String, f64)> = self.zoom.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        self.zoom_dirty = !store::save(&self.dir, "zoom.json", &pairs) || self.zoom_dirty;
+    }
+
+    /// Geser zoom tab aktif. Tab Bara dan jendela privat hanya mengubah tampilan, tidak disimpan.
+    fn zoom_by(&mut self, i: usize, step: f64) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let Some(v) = t.view.as_ref() else { return };
+        let z = zoom_target(v.zoom_now(), step);
+        v.set_zoom(z);
+        let keep = !self.private && t.burn.is_none();
+        let host = store::site_key(&t.url);
+        if let (true, Some(h)) = (keep, host) {
+            zoom_map_set(&mut self.zoom, &h, z);
+            self.save_zoom();
+        }
+        self.show_badge(z);
+    }
+
+    fn show_badge(&mut self, z: f64) {
+        self.badge = Some(z);
+        let (w, h) = (self.s(110), self.s(48));
+        let mut p = POINT { x: self.content.left + (self.content.right - self.content.left - w) / 2, y: self.content.top + self.s(16) };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut p);
+            let _ = SetWindowPos(self.toast, Some(HWND_TOPMOST), p.x, p.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = InvalidateRect(Some(self.toast), None, false);
+            SetTimer(Some(self.hwnd), 5, 900, None);
         }
     }
 
@@ -2577,6 +2700,8 @@ mod tests {
                 "F3" => vk = VK_F3.0,
                 "F11" => vk = VK_F11.0,
                 "F12" => vk = VK_F12.0,
+                "=" => vk = VK_OEM_PLUS.0,
+                "-" => vk = VK_OEM_MINUS.0,
                 "," => vk = VK_OEM_COMMA.0,
                 "" => {}
                 k if k.len() == 1 => vk = k.as_bytes()[0].to_ascii_uppercase() as u16,
@@ -2609,6 +2734,26 @@ mod tests {
         assert_eq!(find_label(1, 0, false, false), tr("Ditemukan"));
         assert_eq!(find_label(0, 0, false, false), tr("Tidak ada hasil"));
         assert_eq!(find_label(5, 0, true, true), tr("Perlu WebView2 yang lebih baru"));
+    }
+
+    #[test]
+    fn zoom_situs() {
+        assert_eq!(zoom_target(1.0, 0.1), 1.1);
+        assert_eq!(zoom_target(1.0, 0.0), 1.0);
+        assert_eq!(zoom_target(4.0, 0.5), 4.0);
+        assert_eq!(zoom_target(0.3, -0.5), 0.3);
+        assert_eq!(zoom_target(2.0, -0.1), 1.9);
+        let mut m = HashMap::new();
+        zoom_map_set(&mut m, "a.com", 1.25);
+        assert_eq!(m.get("a.com"), Some(&1.25));
+        zoom_map_set(&mut m, "a.com", 1.0);
+        assert!(m.is_empty());
+        zoom_map_set(&mut m, "b.com", 1.234);
+        assert_eq!(m.get("b.com"), Some(&1.23));
+        for i in 0..600 {
+            zoom_map_set(&mut m, &format!("{i}.com"), 1.5);
+        }
+        assert!(m.len() <= 500);
     }
 
     #[test]

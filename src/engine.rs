@@ -182,6 +182,7 @@ impl View {
         let v = Self { ctl, web, find, find_opts, suspended: false };
         v.hook(env, id)?;
         v.watch_find(id);
+        let _ = v.zoom_input();
         let _ = v.identity();
         v.scheme();
         v.paper(LOOK.get().1);
@@ -414,6 +415,9 @@ impl View {
         unsafe {
             let set: ICoreWebView2Settings2 = self.web.Settings()?.cast()?;
             set.SetIsBuiltInErrorPageEnabled(false)?; // diganti halaman galat Madify
+            if let Ok(s3) = set.cast::<ICoreWebView2Settings3>() {
+                let _ = s3.SetIsZoomControlEnabled(false); // zoom lewat pintasan Madify, bukan menu mesin
+            }
             let ua = read(|p| set.UserAgent(p));
             let ua: Vec<&str> = ua.split(' ').filter(|w| !w.starts_with("Edg")).collect();
             let ua = ua.join(" ");
@@ -722,15 +726,38 @@ impl View {
         let _ = unsafe { self.ctl.ZoomFactor(&mut z) };
         z
     }
-    pub fn zoom(&self, step: f64) {
+    pub fn set_zoom(&self, z: f64) {
+        let _ = unsafe { self.ctl.SetZoomFactor(z.clamp(0.3, 4.0)) };
+    }
+    /// Ctrl+roda tetikus di halaman dikirim balik lewat pesan jendela, bukan diperbesar oleh mesin.
+    fn zoom_input(&self) -> Res<()> {
         unsafe {
-            let mut z = 1.0;
-            let _ = self.ctl.ZoomFactor(&mut z);
-            let z = if step == 0.0 { 1.0 } else { (z + step).clamp(0.3, 4.0) };
-            let _ = self.ctl.SetZoomFactor(z);
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+            self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(WHEEL_ZOOM_JS), &done)?;
+            let mut t = 0i64;
+            self.web.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, a| {
+                    if let Some(a) = a {
+                        let mut p = PWSTR::null();
+                        if a.TryGetWebMessageAsString(&mut p).is_ok() {
+                            match take_pwstr(p).as_str() {
+                                "madify:zoom-in" => post(Ev::ZoomWheel(1)),
+                                "madify:zoom-out" => post(Ev::ZoomWheel(-1)),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
         }
+        Ok(())
     }
 }
+
+/// Ctrl+roda tetikus: cegah halaman ikut membesar, kirim permintaan zoom ke Madify.
+const WHEEL_ZOOM_JS: &str = r#"(()=>{try{addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();window.chrome.webview.postMessage(e.deltaY<0?'madify:zoom-in':'madify:zoom-out')}},{passive:false})}catch(_){}})()"#;
 
 /// Video yang sedang diputar didahulukan, lalu yang paling besar. Bingkai dari situs lain tidak terjangkau.
 const READER_JS: &str = r#"(()=>{try{const ID='__madify_reader__';

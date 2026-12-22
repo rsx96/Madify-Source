@@ -370,3 +370,6 @@ Cari sebelumnya|Find previous|Buscar anterior|查找上一个
 Tidak ada hasil|No results|Sin resultados|没有结果
 Ditemukan|Found|Encontrado|已找到
 Perlu WebView2 yang lebih baru|Needs a newer WebView2|Requiere un WebView2 más reciente|需要更新的 WebView2
+Perbesar|Zoom in|Acercar|放大
+Perkecil|Zoom out|Alejar|缩小
+Ukuran asli|Actual size|Tamaño real|实际大小

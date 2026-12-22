@@ -36,6 +36,7 @@ const CLASS: PCWSTR = w!("MadifyJendela");
 const POPUP: PCWSTR = w!("MadifySaran");
 const MENU: PCWSTR = w!("MadifyMenu");
 const FIND: PCWSTR = w!("MadifyCari");
+const TOAST: PCWSTR = w!("MadifyZoom");
 pub const EXTWIN: PCWSTR = w!("MadifyEkstensi");
 const COPY_ID: usize = 0x4d414459;
 
@@ -138,6 +139,7 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     RegisterClassW(&WNDCLASSW { lpszClassName: POPUP, lpfnWndProc: Some(popup_proc), style: CS_DROPSHADOW, ..base });
     RegisterClassW(&WNDCLASSW { lpszClassName: MENU, lpfnWndProc: Some(menu_proc), style: CS_DROPSHADOW, ..base });
     RegisterClassW(&WNDCLASSW { lpszClassName: FIND, lpfnWndProc: Some(find_proc), style: CS_DROPSHADOW, ..base });
+    RegisterClassW(&WNDCLASSW { lpszClassName: TOAST, lpfnWndProc: Some(toast_proc), ..base });
     RegisterClassW(&WNDCLASSW { lpszClassName: EXTWIN, lpfnWndProc: Some(ext_proc), style: CS_DROPSHADOW, ..base });
 
     let dpi = GetDpiForSystem() as i32;
@@ -163,11 +165,14 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     let find = CreateWindowExW(
         WS_EX_TOOLWINDOW, FIND, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
     )?;
+    let toast = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST, TOAST, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
+    )?;
     let round = DWMWCP_ROUND;
     for w in [popup, menu, find] {
         let _ = DwmSetWindowAttribute(w, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
     }
-    let app = App::new(hwnd, edit, popup, menu, find, dir, private, GetDpiForWindow(hwnd));
+    let app = App::new(hwnd, edit, popup, menu, find, toast, dir, private, GetDpiForWindow(hwnd));
     APP.set(Some(app));
     // Tab harus ada lebih dulu: ShowWindow langsung memicu WM_SIZE.
     APP.with_borrow_mut(|a| a.as_mut().unwrap().start(url));
@@ -305,6 +310,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             2 => Ev::Anim,
             3 => Ev::DlTick,
             4 => Ev::Peek,
+            5 => Ev::BadgeEnd,
             _ => Ev::Tick,
         }),
         WM_SETTINGCHANGE => dispatch(Ev::Theme),
@@ -466,6 +472,28 @@ unsafe extern "system" fn find_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             SetBkColor(dc, bg);
             return LRESULT(brush.0 as isize);
         }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
+}
+
+/// Jendela label zoom: tembus klik dan tidak pernah mengambil fokus.
+unsafe extern "system" fn toast_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            APP.with(|a| {
+                if let Ok(a) = a.try_borrow() {
+                    if let Some(a) = a.as_ref() {
+                        a.paint_toast(dc);
+                    }
+                }
+            });
+            let _ = EndPaint(hwnd, &ps);
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
     }
     LRESULT(0)

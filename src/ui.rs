@@ -2330,4 +2330,21 @@ impl App {
         }
         buf.copy_to(dc, 0, 0);
     }
+
+    /// Label persentase zoom yang muncul sebentar di tengah atas halaman.
+    pub(crate) fn paint_toast(&self, dc: HDC) {
+        let Some(z) = self.badge else { return };
+        let mut r = RECT::default();
+        let _ = unsafe { GetClientRect(self.toast, &mut r) };
+        let (w, h) = (r.right, r.bottom);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let buf = Surface::new(dc, w, h);
+        let c = Canvas::new(buf.dc);
+        let s = |v: i32| self.s(v);
+        c.round(&rect(s(6), s(6), w - s(12), h - s(12)), s(14), 0xd9101014);
+        c.text(&format!("{:.0}%", z * 100.0), &rect(0, 0, w, h), &self.fonts.title, 0xffffffff, CENTER);
+        buf.copy_to(dc, 0, 0);
+    }
 }
