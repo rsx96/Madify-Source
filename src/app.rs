@@ -21,7 +21,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows::Win32::UI::Controls::SetWindowTheme;
+use windows::Win32::UI::Controls::{EM_SETSEL, SetWindowTheme};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -64,7 +64,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader, DevTools,
+    Pip, SideTabs, Extensions, Reader, DevTools, Find, FindNext, FindPrev,
 }
 
 pub enum ExtEv {
@@ -153,6 +153,11 @@ pub enum Ev {
     PopClick(i32, i32),
     PopKey(u16),
     DlgKey(u16),
+    /// Hasil pencarian di halaman: tab, jumlah temuan, indeks aktif, dan apakah dari API pasti.
+    Find(u64, i32, i32, bool),
+    FindTyped,
+    FindKey(u16),
+    FindClick(i32, i32),
     PopBlur,
     DlNew(u64, ICoreWebView2DownloadOperation),
     DlTick,
@@ -325,6 +330,16 @@ pub struct App {
     hwnd: HWND,
     pub edit: HWND,
     popup: HWND,
+    /// Jendela kecil bilah pencarian dan kotak isiannya.
+    find_hwnd: HWND,
+    find_edit: HWND,
+    find_open: bool,
+    find_tab: u64,
+    find_term: String,
+    find_count: i32,
+    find_index: i32,
+    find_exact: bool,
+    find_bad: bool,
     dir: PathBuf,
     private: bool,
     set: Settings,
@@ -497,7 +512,25 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { label: "Video di jendela kecil", keys: "Alt+P", cmd: Cmd::Pip, chords: &[ch(VK_P, false, false, true)] },
     Shortcut { label: "Tab vertikal", keys: "Ctrl+Shift+,", cmd: Cmd::SideTabs, chords: &[ch(VK_OEM_COMMA, true, true, false)] },
     Shortcut { label: "Alat pengembang", keys: "F12", cmd: Cmd::DevTools, chords: &[ch(VK_F12, false, false, false), ch(VK_I, true, true, false)] },
+    Shortcut { label: "Cari di halaman", keys: "Ctrl+F", cmd: Cmd::Find, chords: &[ch(VK_F, true, false, false)] },
+    Shortcut { label: "Cari berikutnya", keys: "F3", cmd: Cmd::FindNext, chords: &[ch(VK_F3, false, false, false)] },
+    Shortcut { label: "Cari sebelumnya", keys: "Shift+F3", cmd: Cmd::FindPrev, chords: &[ch(VK_F3, false, true, false)] },
 ];
+
+/// Label jumlah temuan di bilah pencarian.
+pub fn find_label(count: i32, index: i32, exact: bool, bad: bool) -> String {
+    if bad {
+        return tr("Perlu WebView2 yang lebih baru").to_string();
+    }
+    if count <= 0 {
+        return tr("Tidak ada hasil").to_string();
+    }
+    if exact {
+        format!("{}/{}", index + 1, count)
+    } else {
+        tr("Ditemukan").to_string()
+    }
+}
 
 fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
     let want = Chord { vk, ctrl, shift, alt };
@@ -511,7 +544,7 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
 }
 
 impl App {
-    pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
+    pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, find_hwnd: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
         let mut set: Settings = load(&dir, "pengaturan.json").unwrap_or_default();
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
@@ -526,6 +559,15 @@ impl App {
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
+            find_hwnd,
+            find_edit: HWND(std::ptr::null_mut()),
+            find_open: false,
+            find_tab: 0,
+            find_term: String::new(),
+            find_count: 0,
+            find_index: 0,
+            find_exact: true,
+            find_bad: false,
             history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
             dir,
             history_dirty: false,
@@ -771,6 +813,9 @@ impl App {
 
     fn activate(&mut self, i: usize) {
         let i = i.min(self.tabs.len() - 1);
+        if self.find_open && self.tabs[i].id != self.find_tab {
+            self.close_find(false);
+        }
         self.cur().seen = Instant::now();
         self.active = i;
         if self.tabs[i].group != 0 {
@@ -788,6 +833,9 @@ impl App {
     }
 
     fn entered_page(&mut self) {
+        if self.find_open && self.cur().page != Page::Web {
+            self.close_find(false);
+        }
         match self.cur().page {
             Page::Web => self.ensure_view(self.active),
             Page::Memory => self.mem = engine::memory_report(self.env.as_ref()),
@@ -1206,6 +1254,9 @@ impl App {
             }
             Ev::Loading(id) => {
                 if let Some(i) = self.index(id) {
+                    if self.find_open && id == self.find_tab {
+                        self.close_find(false);
+                    }
                     self.tabs[i].loading = true;
                     self.tabs[i].err = None;
                     self.tabs[i].pip = false;
@@ -1597,6 +1648,22 @@ impl App {
                 self.dlg_key(k);
                 paint = false;
             }
+            Ev::Find(tab, count, index, exact) => {
+                self.find_event(tab, count, index, exact);
+                paint = false;
+            }
+            Ev::FindTyped => {
+                self.find_typed();
+                paint = false;
+            }
+            Ev::FindKey(k) => {
+                self.find_key(k);
+                paint = false;
+            }
+            Ev::FindClick(x, y) => {
+                self.find_click(x, y);
+                paint = false;
+            }
             Ev::PopBlur => {
                 // Abaikan kabar basi bila menu lain sudah terbuka lagi.
                 if unsafe { GetForegroundWindow() } != self.menu {
@@ -1818,6 +1885,18 @@ impl App {
                 }
             }
             Cmd::Private => self.modals.push(Modal::Private),
+            Cmd::Find => {
+                if self.cur().page == Page::Web && self.cur().view.is_some() {
+                    self.open_find();
+                }
+            }
+            Cmd::FindNext | Cmd::FindPrev => {
+                if self.find_open {
+                    self.find_next(c == Cmd::FindPrev);
+                } else if self.cur().page == Page::Web && self.cur().view.is_some() {
+                    self.open_find();
+                }
+            }
             Cmd::ToggleBar => {
                 self.set.bookmark_bar = !self.set.bookmark_bar;
                 self.save_settings();
@@ -1964,6 +2043,138 @@ impl App {
         }
     }
 
+    // ---- pencarian di halaman ----
+
+    fn open_find(&mut self) {
+        if self.find_edit.0.is_null() {
+            let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.find_hwnd, GWLP_HINSTANCE) } as *mut _);
+            let Ok(e) = (unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0), w!("EDIT"), None,
+                    WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                    0, 0, 10, 10, Some(self.find_hwnd), Some(HMENU(2 as _)), Some(inst), None,
+                )
+            }) else { return };
+            self.find_edit = e;
+            unsafe { let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+            crate::input::attach(e, crate::input::Role::Find);
+        }
+        self.find_open = true;
+        self.find_tab = self.cur().id;
+        self.find_term.clear();
+        self.find_count = 0;
+        self.find_index = 0;
+        self.find_exact = true;
+        self.find_bad = false;
+        unsafe {
+            let _ = SetWindowTextW(self.find_edit, &HSTRING::from(""));
+            self.sync();
+            let _ = SetFocus(Some(self.find_edit));
+            let _ = SendMessageW(self.find_edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+        self.repaint_find();
+    }
+
+    fn close_find(&mut self, refocus: bool) {
+        if !self.find_open {
+            return;
+        }
+        if let Some(v) = self.cur().view.as_ref() {
+            v.find_stop();
+        }
+        self.find_open = false;
+        self.find_term.clear();
+        self.find_count = 0;
+        self.find_index = 0;
+        self.find_bad = false;
+        let _ = unsafe { ShowWindow(self.find_hwnd, SW_HIDE) };
+        if refocus {
+            self.focus_content();
+        }
+        self.sync();
+    }
+
+    fn repaint_find(&self) {
+        let _ = unsafe { InvalidateRect(Some(self.find_hwnd), None, false) };
+    }
+
+    fn find_event(&mut self, tab: u64, count: i32, index: i32, exact: bool) {
+        if !self.find_open || tab != self.find_tab {
+            return;
+        }
+        self.find_bad = count < 0;
+        self.find_count = count.max(0);
+        self.find_index = index.max(0);
+        self.find_exact = exact;
+        self.repaint_find();
+    }
+
+    fn find_typed(&mut self) {
+        if !self.find_open {
+            return;
+        }
+        let t = win_text(self.find_edit);
+        if t.is_empty() {
+            if let Some(v) = self.cur().view.as_ref() {
+                v.find_stop();
+            }
+            self.find_term.clear();
+            self.find_count = 0;
+            self.find_index = 0;
+            self.find_bad = false;
+            self.repaint_find();
+            return;
+        }
+        self.find_term = t.clone();
+        let tab = self.find_tab;
+        if let Some(v) = self.cur().view.as_ref() {
+            v.find_start(tab, &t);
+        }
+    }
+
+    fn find_next(&mut self, back: bool) {
+        if !self.find_open {
+            return;
+        }
+        let t = win_text(self.find_edit);
+        if t.is_empty() {
+            return;
+        }
+        let baru = t != self.find_term;
+        self.find_term = t.clone();
+        let tab = self.find_tab;
+        if let Some(v) = self.cur().view.as_ref() {
+            if baru {
+                v.find_start(tab, &t);
+            } else {
+                v.find_next(tab, &t, back);
+            }
+        }
+    }
+
+    fn find_key(&mut self, vk: u16) {
+        match VIRTUAL_KEY(vk) {
+            VK_ESCAPE => self.close_find(true),
+            VK_RETURN | VK_F3 => {
+                let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                self.find_next(shift);
+            }
+            _ => {}
+        }
+    }
+
+    fn find_click(&mut self, x: i32, y: i32) {
+        let mut r = RECT::default();
+        let _ = unsafe { GetClientRect(self.find_hwnd, &mut r) };
+        let inside = |hr: &RECT| x >= hr.left && x < hr.right && y >= hr.top && y < hr.bottom;
+        match self.find_hits(r.right, r.bottom).iter().find(|(hr, _)| inside(hr)).map(|(_, i)| *i) {
+            Some(0) => self.find_next(true),
+            Some(1) => self.find_next(false),
+            Some(2) => self.close_find(true),
+            _ => {}
+        }
+    }
+
     // ---- tata letak ----
 
     /// Samakan jendela anak (kotak alamat, halaman web) dengan state.
@@ -2000,6 +2211,20 @@ impl App {
             let want = !self.bar_hidden();
             if IsWindowVisible(self.edit).as_bool() != want && !min {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
+            }
+        }
+        if self.find_open {
+            if min || self.cur().page != Page::Web {
+                let _ = unsafe { ShowWindow(self.find_hwnd, SW_HIDE) };
+            } else {
+                let (fw, fh) = (self.s(320), self.s(44));
+                let mut p = POINT { x: self.content.right - fw - self.s(12), y: self.content.top + self.s(10) };
+                unsafe {
+                    let _ = ClientToScreen(self.hwnd, &mut p);
+                    let _ = SetWindowPos(self.find_hwnd, Some(HWND_TOP), p.x, p.y, fw, fh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    let _ = SetWindowPos(self.find_edit, None, self.s(38), self.s(12), (fw - self.s(38) - self.s(104)).max(0), self.s(20), SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = ShowWindow(self.find_edit, SW_SHOWNA);
+                }
             }
         }
         let t = &self.tabs[active];
@@ -2349,6 +2574,7 @@ mod tests {
                 "Left" => vk = VK_LEFT.0,
                 "Right" => vk = VK_RIGHT.0,
                 "F5" => vk = VK_F5.0,
+                "F3" => vk = VK_F3.0,
                 "F11" => vk = VK_F11.0,
                 "F12" => vk = VK_F12.0,
                 "," => vk = VK_OEM_COMMA.0,
@@ -2373,6 +2599,16 @@ mod tests {
                 assert_eq!(map_key(ch.vk, ch.ctrl, ch.shift, ch.alt), Some(s.cmd), "gagal untuk {}", s.label);
             }
         }
+        assert!(SHORTCUTS.iter().any(|s| s.cmd == Cmd::Find));
+    }
+
+    #[test]
+    fn label_pencarian() {
+        assert_eq!(find_label(17, 2, true, false), "3/17");
+        assert_eq!(find_label(0, 0, true, false), tr("Tidak ada hasil"));
+        assert_eq!(find_label(1, 0, false, false), tr("Ditemukan"));
+        assert_eq!(find_label(0, 0, false, false), tr("Tidak ada hasil"));
+        assert_eq!(find_label(5, 0, true, true), tr("Perlu WebView2 yang lebih baru"));
     }
 
     #[test]

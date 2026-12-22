@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub enum Role {
     Address = 1,
     Dialog = 2,
+    Find = 3,
 }
 
 #[derive(Clone, Copy)]
@@ -180,6 +181,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             if data == Role::Dialog as usize && matches!(vk, VK_RETURN | VK_ESCAPE) {
                 post(Ev::DlgKey(vk.0));
+                return LRESULT(0);
+            }
+            if data == Role::Find as usize && matches!(vk, VK_RETURN | VK_ESCAPE | VK_F3) {
+                post(Ev::FindKey(vk.0));
                 return LRESULT(0);
             }
         }

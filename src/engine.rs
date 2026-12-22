@@ -160,6 +160,9 @@ pub fn create_view(env: &Env, hwnd: HWND, id: u64, private: bool) -> Res<()> {
 pub struct View {
     ctl: ICoreWebView2Controller,
     web: ICoreWebView2,
+    /// API pencarian pasti (WebView2 baru); None di runtime lama, diganti skrip halaman.
+    find: Option<ICoreWebView2Find>,
+    find_opts: Option<ICoreWebView2FindOptions>,
     pub suspended: bool,
 }
 
@@ -174,8 +177,11 @@ impl Drop for View {
 impl View {
     pub fn new(ctl: ICoreWebView2Controller, env: &Env, id: u64) -> Res<Self> {
         let web = unsafe { ctl.CoreWebView2()? };
-        let v = Self { ctl, web, suspended: false };
+        let find = web.cast::<ICoreWebView2_28>().ok().and_then(|w| unsafe { w.Find().ok() });
+        let find_opts = env.cast::<ICoreWebView2Environment15>().ok().and_then(|e| unsafe { e.CreateFindOptions().ok() });
+        let v = Self { ctl, web, find, find_opts, suspended: false };
         v.hook(env, id)?;
+        v.watch_find(id);
         let _ = v.identity();
         v.scheme();
         v.paper(LOOK.get().1);
@@ -543,6 +549,85 @@ impl View {
     }
     pub fn open_devtools(&self) {
         let _ = unsafe { self.web.OpenDevToolsWindow() };
+    }
+    /// Kabar jumlah dan indeks temuan dari API pencarian pasti, sekali pasang per halaman.
+    fn watch_find(&self, id: u64) {
+        let Some(f) = &self.find else { return };
+        let mut t = 0i64;
+        unsafe {
+            let _ = f.add_MatchCountChanged(
+                &FindMatchCountChangedEventHandler::create(Box::new(move |f, _| {
+                    if let Some(f) = f {
+                        let (mut n, mut i) = (0i32, 0i32);
+                        let _ = f.MatchCount(&mut n);
+                        let _ = f.ActiveMatchIndex(&mut i);
+                        post(Ev::Find(id, n, i, true));
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            );
+            let mut t = 0i64;
+            let _ = f.add_ActiveMatchIndexChanged(
+                &FindActiveMatchIndexChangedEventHandler::create(Box::new(move |f, _| {
+                    if let Some(f) = f {
+                        let (mut n, mut i) = (0i32, 0i32);
+                        let _ = f.MatchCount(&mut n);
+                        let _ = f.ActiveMatchIndex(&mut i);
+                        post(Ev::Find(id, n, i, true));
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            );
+        }
+    }
+    /// Mulai mencari teks di halaman ini dan sorot semua temuannya.
+    pub fn find_start(&self, id: u64, term: &str) {
+        if let (Some(f), Some(o)) = (&self.find, &self.find_opts) {
+            unsafe {
+                if o.SetFindTerm(&HSTRING::from(term)).is_err() {
+                    return;
+                }
+                let _ = o.SetIsCaseSensitive(false);
+                let _ = o.SetShouldHighlightAllMatches(true);
+                let done = FindStartCompletedHandler::create(Box::new(move |hr| {
+                    if hr.is_err() {
+                        post(Ev::Find(id, -1, -1, true));
+                    }
+                    Ok(())
+                }));
+                let _ = f.Start(o, &done);
+            }
+        } else {
+            self.find_js(id, term, false);
+        }
+    }
+    /// Lompat ke temuan berikutnya atau sebelumnya.
+    pub fn find_next(&self, id: u64, term: &str, back: bool) {
+        match &self.find {
+            Some(f) => {
+                let _ = unsafe { if back { f.FindPrevious() } else { f.FindNext() } };
+            }
+            None => self.find_js(id, term, back),
+        }
+    }
+    pub fn find_stop(&self) {
+        if let Some(f) = &self.find {
+            let _ = unsafe { f.Stop() };
+        }
+    }
+    /// Cadangan untuk runtime lama: `window.find` hanya memberi tahu ada atau tidak.
+    fn find_js(&self, id: u64, term: &str, back: bool) {
+        let term = serde_json::to_string(term).unwrap_or_else(|_| "\"\"".into());
+        let ask = serde_json::json!({ "expression": format!("window.find({term}, false, {back}, true)"), "returnByValue": true });
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, r| {
+            let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
+            let found = v["result"]["value"].as_bool().unwrap_or(false);
+            post(Ev::Find(id, found as i32, 0, false));
+            Ok(())
+        }));
+        let _ = unsafe { self.web.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(ask.to_string()), &done) };
     }
     /// Samakan ekstensi yang dimuat mesin dengan daftar (id, folder, nyala, dihapus).
     /// Ekstensi yang tidak ada di daftar tidak disentuh: itu bawaan mesin.

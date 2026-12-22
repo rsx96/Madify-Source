@@ -2301,4 +2301,33 @@ impl App {
         }
         buf.copy_to(dc, 0, 0);
     }
+
+    /// Tombol di bilah pencarian: sebelumnya, berikutnya, tutup.
+    pub(super) fn find_hits(&self, w: i32, h: i32) -> [(RECT, u8); 3] {
+        let s = |v: i32| self.s(v);
+        let y = (h - s(28)) / 2;
+        [(rect(w - s(96), y, s(28), s(28)), 0), (rect(w - s(64), y, s(28), s(28)), 1), (rect(w - s(32), y, s(28), s(28)), 2)]
+    }
+
+    pub(crate) fn paint_find(&self, dc: HDC) {
+        let mut r = RECT::default();
+        let _ = unsafe { GetClientRect(self.find_hwnd, &mut r) };
+        let (w, h) = (r.right, r.bottom);
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        let buf = Surface::new(dc, w, h);
+        let c = Canvas::new(buf.dc);
+        let k = self.col();
+        let s = |v: i32| self.s(v);
+        c.fill(&rect(0, 0, w, h), lerp(k.bar, k.field, 0.4));
+        c.text("\u{E721}", &rect(s(8), 0, s(24), h), &self.fonts.icon, k.dim, CENTER);
+        let hits = self.find_hits(w, h);
+        let label = find_label(self.find_count, self.find_index, self.find_exact, self.find_bad);
+        c.text(&label, &RECT { left: s(38), top: 0, right: hits[0].0.left - s(6), bottom: h }, &self.fonts.small, k.dim, RIGHT);
+        for ((r, _), glyph) in hits.iter().zip(["\u{E70E}", "\u{E70D}", "\u{E711}"]) {
+            c.text(glyph, r, &self.fonts.icon, k.text, CENTER);
+        }
+        buf.copy_to(dc, 0, 0);
+    }
 }

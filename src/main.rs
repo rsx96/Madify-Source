@@ -35,6 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const CLASS: PCWSTR = w!("MadifyJendela");
 const POPUP: PCWSTR = w!("MadifySaran");
 const MENU: PCWSTR = w!("MadifyMenu");
+const FIND: PCWSTR = w!("MadifyCari");
 pub const EXTWIN: PCWSTR = w!("MadifyEkstensi");
 const COPY_ID: usize = 0x4d414459;
 
@@ -136,6 +137,7 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     RegisterClassW(&base);
     RegisterClassW(&WNDCLASSW { lpszClassName: POPUP, lpfnWndProc: Some(popup_proc), style: CS_DROPSHADOW, ..base });
     RegisterClassW(&WNDCLASSW { lpszClassName: MENU, lpfnWndProc: Some(menu_proc), style: CS_DROPSHADOW, ..base });
+    RegisterClassW(&WNDCLASSW { lpszClassName: FIND, lpfnWndProc: Some(find_proc), style: CS_DROPSHADOW, ..base });
     RegisterClassW(&WNDCLASSW { lpszClassName: EXTWIN, lpfnWndProc: Some(ext_proc), style: CS_DROPSHADOW, ..base });
 
     let dpi = GetDpiForSystem() as i32;
@@ -158,11 +160,14 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
     let menu = CreateWindowExW(
         WS_EX_TOOLWINDOW, MENU, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
     )?;
+    let find = CreateWindowExW(
+        WS_EX_TOOLWINDOW, FIND, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
+    )?;
     let round = DWMWCP_ROUND;
-    for w in [popup, menu] {
+    for w in [popup, menu, find] {
         let _ = DwmSetWindowAttribute(w, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
     }
-    let app = App::new(hwnd, edit, popup, menu, dir, private, GetDpiForWindow(hwnd));
+    let app = App::new(hwnd, edit, popup, menu, find, dir, private, GetDpiForWindow(hwnd));
     APP.set(Some(app));
     // Tab harus ada lebih dulu: ShowWindow langsung memicu WM_SIZE.
     APP.with_borrow_mut(|a| a.as_mut().unwrap().start(url));
@@ -423,6 +428,47 @@ unsafe extern "system" fn popup_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
+}
+
+/// Jendela kecil bilah pencarian di halaman.
+unsafe extern "system" fn find_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let dc = BeginPaint(hwnd, &mut ps);
+            APP.with(|a| {
+                if let Ok(a) = a.try_borrow() {
+                    if let Some(a) = a.as_ref() {
+                        a.paint_find(dc);
+                    }
+                }
+            });
+            let _ = EndPaint(hwnd, &ps);
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_LBUTTONUP => {
+            let (x, y) = xy(lp);
+            dispatch(app::Ev::FindClick(x, y));
+        }
+        WM_KEYDOWN => dispatch(app::Ev::FindKey(wp.0 as u16)),
+        WM_COMMAND if lp.0 != 0 => {
+            if (wp.0 >> 16) as u32 == EN_CHANGE {
+                dispatch(app::Ev::FindTyped);
+            }
+        }
+        WM_CTLCOLOREDIT => {
+            let (fg, bg, brush) = app::EDIT_COLORS.get();
+            if brush.is_invalid() {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
+            let dc = HDC(wp.0 as _);
+            SetTextColor(dc, fg);
+            SetBkColor(dc, bg);
+            return LRESULT(brush.0 as isize);
+        }
+        _ => return DefWindowProcW(hwnd, msg, wp, lp),
+    }
+    LRESULT(0)
 }
 
 /// Jendela menu dan dialog buatan sendiri.

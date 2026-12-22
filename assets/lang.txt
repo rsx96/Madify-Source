@@ -364,3 +364,9 @@ Tab sebelumnya|Previous tab|Pestaña anterior|上一个标签页
 Bar bookmark|Bookmarks bar|Barra de marcadores|书签栏
 Maju|Forward|Adelante|前进
 Alat pengembang|Developer tools|Herramientas de desarrollo|开发者工具
+Cari di halaman|Find in page|Buscar en la página|在页面中查找
+Cari berikutnya|Find next|Buscar siguiente|查找下一个
+Cari sebelumnya|Find previous|Buscar anterior|查找上一个
+Tidak ada hasil|No results|Sin resultados|没有结果
+Ditemukan|Found|Encontrado|已找到
+Perlu WebView2 yang lebih baru|Needs a newer WebView2|Requiere un WebView2 más reciente|需要更新的 WebView2
