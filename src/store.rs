@@ -297,6 +297,12 @@ pub fn resolve(input: &str, engine: usize) -> String {
     format!("{base}{}", encode_query(text))
 }
 
+/// Benar bila URL ini boleh dimuat sebagai halaman: skema yang aman saja.
+pub fn safe_scheme(url: &str) -> bool {
+    let u = url.trim().to_ascii_lowercase();
+    ["http://", "https://", "file:///", "madify://"].iter().any(|p| u.starts_with(p)) || u == "about:blank"
+}
+
 pub fn host_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or("", |x| x.1);
     let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -459,6 +465,12 @@ mod tests {
         assert_eq!(site_key("file:///C:/x.html"), None);
         assert_eq!(site_key("madify://home"), None);
         assert_eq!(site_key(""), None);
+        assert!(safe_scheme("https://a.com"));
+        assert!(safe_scheme(" HTTP://a.com"));
+        assert!(safe_scheme("madify://settings"));
+        assert!(!safe_scheme("javascript:alert(1)"));
+        assert!(!safe_scheme("data:text/html,x"));
+        assert!(!safe_scheme(""));
         let off = vec!["example.com".to_string()];
         assert!(shields_allowed(&off, "https://www.Example.com:8080/x"));
         assert!(!shields_allowed(&off, "https://other.com"));

@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 pub const STORE: &str = "https://chromewebstore.google.com/category/extensions";
 const MAX: usize = 120_000_000;
+/// Batas isi paket setelah dibongkar: jumlah berkas dan total ukurannya.
+const MAX_FILES: usize = 20_000;
+const MAX_UNPACKED: u64 = 500 * 1024 * 1024;
 
 #[derive(Clone, Default)]
 pub struct Info {
@@ -215,6 +218,38 @@ pub fn fetch(dir: &Path, id: &str) -> Result<Info, String> {
     unpack(dir, id, key, zip)
 }
 
+/// Periksa hasil bongkar: tidak ada tautan/reparse point, semuanya di dalam folder, dan tidak
+/// melebihi batas. Arsip ZIP yang jahat tidak boleh menulis atau menaut ke luar folder ekstensi.
+fn check_tree(root: &Path, max_files: usize, max_bytes: u64) -> Result<(), String> {
+    use std::os::windows::fs::MetadataExt;
+    let root = std::fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let mut stack = vec![root.clone()];
+    let (mut files, mut bytes) = (0usize, 0u64);
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(&d).map_err(|e| e.to_string())? {
+            let p = e.map_err(|e| e.to_string())?.path();
+            let md = std::fs::symlink_metadata(&p).map_err(|e| e.to_string())?;
+            if md.file_attributes() & 0x400 != 0 {
+                return Err("tautan".into()); // FILE_ATTRIBUTE_REPARSE_POINT
+            }
+            let full = std::fs::canonicalize(&p).map_err(|e| e.to_string())?;
+            if !full.starts_with(&root) {
+                return Err("keluar folder".into());
+            }
+            if md.is_dir() {
+                stack.push(full);
+            } else {
+                files += 1;
+                bytes += md.len();
+                if files > max_files || bytes > max_bytes {
+                    return Err("terlalu besar".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn unpack(dir: &Path, id: &str, key: &[u8], zip: &[u8]) -> Result<Info, String> {
     let e = |e: std::io::Error| e.to_string();
     let new = dir.join("ekstensi").join(format!("{id}.baru"));
@@ -232,6 +267,7 @@ fn unpack(dir: &Path, id: &str, key: &[u8], zip: &[u8]) -> Result<Info, String> 
         if !run.status.success() {
             return Err(tr("Paket ekstensinya rusak.").to_string());
         }
+        check_tree(&new, MAX_FILES, MAX_UNPACKED).map_err(|_| tr("Paket ekstensinya rusak.").to_string())?;
         // Folder tanda tangan toko tidak diterima mesin untuk ekstensi yang dimuat dari folder.
         let _ = std::fs::remove_dir_all(new.join("_metadata"));
         let info = read(&new)?;
@@ -336,5 +372,18 @@ mod tests {
         assert_eq!(offered("<app><updatecheck codebase=\"x\" version=\"1.2\" status=\"ok\"/></app>"), Some("1.2"));
         assert_eq!(offered("<app><updatecheck status=\"noupdate\"/></app>"), None);
         assert_eq!(page(&"../x.html".into()), "");
+    }
+
+    #[test]
+    fn batas_isi_paket() {
+        let d = std::env::temp_dir().join(format!("madify-crx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("a.txt"), b"12345").unwrap();
+        std::fs::write(d.join("sub/b.txt"), b"12345").unwrap();
+        assert!(check_tree(&d, 2, 10).is_ok());
+        assert!(check_tree(&d, 1, 100).is_err());
+        assert!(check_tree(&d, 10, 9).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

@@ -282,7 +282,10 @@ impl View {
                         return Ok(());
                     }
                     a.SetHandled(true)?;
-                    post(Ev::OpenTab(id, read(|p| a.Uri(p))));
+                    let uri = read(|p| a.Uri(p));
+                    if crate::store::safe_scheme(&uri) {
+                        post(Ev::OpenTab(id, uri));
+                    }
                     Ok(())
                 })),
                 t,

@@ -1045,6 +1045,9 @@ impl App {
     }
 
     fn activate(&mut self, i: usize) {
+        if self.tabs.is_empty() {
+            return;
+        }
         let i = i.min(self.tabs.len() - 1);
         if self.find_open && self.tabs[i].id != self.find_tab {
             self.close_find(false);
@@ -1171,10 +1174,10 @@ impl App {
             return;
         }
         self.fetching = true;
-        let dir = std::env::temp_dir().join("Madify-Update");
+        let dir = std::env::temp_dir().join(format!("Madify-Update-{}-{}", std::process::id(), store::now()));
         self.update_job(move || {
             Some(match update::fetch(&n, &dir) {
-                Ok(f) => update::Msg::Ready(f),
+                Ok((f, sha)) => update::Msg::Ready(f, sha),
                 Err(e) => update::Msg::Failed(e),
             })
         });
@@ -1185,9 +1188,14 @@ impl App {
         let fail = |e: String| Modal::Msg(format!("{}\n\n{e}", tr("Pembaruan gagal. Coba lagi nanti.")));
         match m {
             update::Msg::News(n) => self.news = Some(n),
-            update::Msg::Ready(setup) => {
+            update::Msg::Ready(setup, sha) => {
                 // Installer menunggu Madify tertutup, mengganti exe ini, lalu membukanya lagi.
                 self.fetching = false;
+                if !update::verified(&setup, &sha) {
+                    let _ = std::fs::remove_file(&setup);
+                    self.modals.push(fail("SHA-256".into()));
+                    return;
+                }
                 let r = std::env::current_exe().and_then(|e| std::process::Command::new(setup).arg("--update").arg(e).spawn());
                 match r {
                     Ok(_) => self.handle(Ev::ForceQuit),
@@ -1274,6 +1282,9 @@ impl App {
     }
 
     fn close(&mut self, i: usize, force: bool) {
+        if i >= self.tabs.len() {
+            return;
+        }
         if !force && self.tabs[i].downloads > 0 {
             self.modals.push(Modal::ConfirmClose(self.tabs[i].id));
             return;
@@ -1291,7 +1302,7 @@ impl App {
         }
         drop(t);
         if i == self.active {
-            self.active = i.min(self.tabs.len() - 1);
+            self.active = i.min(self.tabs.len().saturating_sub(1));
             self.activate(self.active);
         } else if i < self.active {
             self.active -= 1;
@@ -1568,9 +1579,11 @@ impl App {
                 }
             }
             Ev::OpenTab(id, u) => {
-                // Tautan dari Tab Bara tetap di Tab Bara, dengan sisa waktu yang sama.
-                let burn = self.index(id).and_then(|i| self.tabs[i].burn);
-                self.open_with(&u, burn);
+                if store::safe_scheme(&u) {
+                    // Tautan dari Tab Bara tetap di Tab Bara, dengan sisa waktu yang sama.
+                    let burn = self.index(id).and_then(|i| self.tabs[i].burn);
+                    self.open_with(&u, burn);
+                }
             }
             Ev::CloseTab(engine::POP_ID) => self.ext_pop = None,
             Ev::CloseTab(id) => {
@@ -2077,9 +2090,9 @@ impl App {
                     self.open_new(&u);
                 }
             }
-            Cmd::NextTab => self.activate((self.active + 1) % n),
-            Cmd::PrevTab => self.activate((self.active + n - 1) % n),
-            Cmd::TabN(8) => self.activate(n - 1),
+            Cmd::NextTab => self.activate((self.active + 1) % n.max(1)),
+            Cmd::PrevTab => self.activate((self.active + n.max(1) - 1) % n.max(1)),
+            Cmd::TabN(8) => self.activate(n.saturating_sub(1)),
             Cmd::TabN(i) => {
                 if i < n {
                     self.activate(i);
