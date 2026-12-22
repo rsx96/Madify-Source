@@ -125,7 +125,8 @@ pub enum Ev {
     Moved,
     Dpi(u32),
     Focus,
-    Save,
+    /// Simpan saat Windows akan dimatikan atau pengguna keluar: tanpa dialog.
+    SaveQuit,
     Tick,
     SceneReady,
     MouseDown(i32, i32, u8),
@@ -359,6 +360,9 @@ pub struct App {
     history_dirty: bool,
     saved_session: String,
     save_warned: bool,
+    /// Berkas yang gagal ditulis terakhir kali; dicoba lagi di `save_all`.
+    settings_dirty: bool,
+    marks_dirty: bool,
     env: Option<Env>,
     env_creating: bool,
     last_death: Option<Instant>,
@@ -568,6 +572,26 @@ pub fn zoom_map_set(map: &mut HashMap<String, f64>, host: &str, z: f64) {
     }
 }
 
+/// Baca satu berkas data sambil mencatat masalahnya untuk diberitahukan sekali ke pengguna.
+fn load_or<T: serde::de::DeserializeOwned>(dir: &std::path::Path, name: &str, notes: &mut Vec<String>) -> Option<T> {
+    match store::load_checked::<T>(dir, name) {
+        store::Load::Missing => None,
+        store::Load::Ok(v) => Some(v),
+        store::Load::Recovered(v) => {
+            notes.push(trf("{} dipulihkan dari salinan terakhir.", &[&name]));
+            Some(v)
+        }
+        store::Load::Corrupt => {
+            notes.push(trf("{} rusak dan direset. Salinannya disimpan.", &[&name]));
+            None
+        }
+        store::Load::Unavailable => {
+            notes.push(trf("{} tidak bisa dibaca.", &[&name]));
+            None
+        }
+    }
+}
+
 const MARKS_MAX: usize = 10_000;
 
 /// Buang bookmark kosong atau ganda, isi judul yang hilang, dan batasi jumlahnya.
@@ -636,7 +660,8 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
 
 impl App {
     pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, find_hwnd: HWND, toast: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
-        let mut set: Settings = load(&dir, "pengaturan.json").unwrap_or_default();
+        let mut notes: Vec<String> = Vec::new();
+        let mut set: Settings = load_or(&dir, "pengaturan.json", &mut notes).unwrap_or_default();
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
         set.engine = set.engine.min(ENGINES.len() - 1);
@@ -647,7 +672,7 @@ impl App {
         set.accent = set.accent.min(ui::THEMES.len() - 1);
         set.mode = set.mode.min(2);
         engine::ADBLOCK.set(set.adblock);
-        let marks = load(&dir, "bookmark.json")
+        let marks = load_or(&dir, "bookmark.json", &mut notes)
             .map(clean_marks)
             .filter(|m| !m.is_empty())
             .unwrap_or_else(|| {
@@ -659,8 +684,9 @@ impl App {
         let zoom: HashMap<String, f64> = if private {
             HashMap::new()
         } else {
-            clean_zoom(load::<Vec<(String, f64)>>(&dir, "zoom.json").unwrap_or_default().into_iter().collect())
+            clean_zoom(load_or::<Vec<(String, f64)>>(&dir, "zoom.json", &mut notes).unwrap_or_default().into_iter().collect())
         };
+        let history = if private { vec![] } else { clean_history(load_or(&dir, "riwayat.json", &mut notes).unwrap_or_default()) };
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
             hwnd, edit, popup, private, set, marks,
@@ -677,11 +703,13 @@ impl App {
             zoom_dirty: false,
             badge: None,
             toast,
-            history: if private { vec![] } else { clean_history(load(&dir, "riwayat.json").unwrap_or_default()) },
+            history,
             dir,
             history_dirty: false,
             saved_session: String::new(),
             save_warned: false,
+            settings_dirty: false,
+            marks_dirty: false,
             env: None,
             env_creating: false,
             last_death: None,
@@ -760,11 +788,30 @@ impl App {
         app.mem = engine::memory_report(None);
         app.set_edit_font();
         app.apply_mode();
+        if !notes.is_empty() {
+            app.modals.push(Modal::Msg(notes.join("\n")));
+        }
         app
     }
 
     pub fn start(&mut self, url: Option<String>) {
-        let sess = if self.private || !self.set.restore { None } else { load::<Session>(&self.dir, "sesi.json") };
+        let sess = if self.private || !self.set.restore {
+            None
+        } else {
+            match store::load_checked::<Session>(&self.dir, "sesi.json") {
+                store::Load::Ok(s) => Some(s),
+                store::Load::Recovered(s) => {
+                    self.modals.push(Modal::Msg(trf("{} dipulihkan dari salinan terakhir.", &[&"sesi.json"])));
+                    Some(s)
+                }
+                store::Load::Corrupt => {
+                    self.modals.push(Modal::Msg(trf("{} rusak dan direset. Salinannya disimpan.", &[&"sesi.json"])));
+                    None
+                }
+                store::Load::Unavailable => None,
+                store::Load::Missing => None,
+            }
+        };
         if let Some(s) = sess {
             for t in &s.tabs {
                 let i = self.add_tab(&t.url, &t.title);
@@ -1195,12 +1242,12 @@ impl App {
     }
     fn save_settings(&mut self) {
         if !self.private {
-            Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "pengaturan.json", &self.set);
+            self.settings_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "pengaturan.json", &self.set);
         }
     }
     fn save_marks(&mut self) {
         if !self.private {
-            Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "bookmark.json", &self.marks);
+            self.marks_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "bookmark.json", &self.marks);
         }
     }
     /// Tata ulang tab: yang disematkan ke kiri, lalu dikelompokkan per warna grup, sisanya mengikuti.
@@ -1243,6 +1290,16 @@ impl App {
             return;
         }
         self.save_place();
+        // Tulis ulang yang tadinya gagal (disk penuh, berkas terkunci) selagi masih ada kesempatan.
+        if self.settings_dirty {
+            self.save_settings();
+        }
+        if self.marks_dirty {
+            self.save_marks();
+        }
+        if self.zoom_dirty {
+            self.save_zoom();
+        }
         if self.history_dirty {
             self.history_dirty =
                 !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
@@ -1592,7 +1649,11 @@ impl App {
                 }
                 paint = false;
             }
-            Ev::Save => self.save_all(),
+            Ev::SaveQuit => {
+                self.save_warned = true;
+                self.save_all();
+                paint = false;
+            }
             Ev::Tick => {
                 self.ask_update();
                 self.refresh_exts();
@@ -2328,7 +2389,7 @@ impl App {
 
     fn save_zoom(&mut self) {
         let pairs: Vec<(String, f64)> = self.zoom.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        self.zoom_dirty = !store::save(&self.dir, "zoom.json", &pairs) || self.zoom_dirty;
+        self.zoom_dirty = !store::save(&self.dir, "zoom.json", &pairs);
     }
 
     /// Geser zoom tab aktif. Tab Bara dan jendela privat hanya mengubah tampilan, tidak disimpan.

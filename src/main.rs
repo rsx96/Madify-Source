@@ -399,7 +399,12 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             return LRESULT(1);
         }
-        WM_ENDSESSION => dispatch(Ev::Save),
+        WM_ENDSESSION if wp.0 != 0 => dispatch(Ev::SaveQuit),
+        WM_ENDSESSION => {}
+        WM_QUERYENDSESSION => {
+            dispatch(Ev::SaveQuit);
+            return LRESULT(1);
+        }
         WM_CLOSE => dispatch(Ev::Cmd(app::Cmd::Quit)),
         WM_DESTROY => {
             let app = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()));

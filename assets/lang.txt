@@ -373,3 +373,6 @@ Perlu WebView2 yang lebih baru|Needs a newer WebView2|Requiere un WebView2 más 
 Perbesar|Zoom in|Acercar|放大
 Perkecil|Zoom out|Alejar|缩小
 Ukuran asli|Actual size|Tamaño real|实际大小
+{} dipulihkan dari salinan terakhir.|{} was restored from the last copy.|Se restauró {} desde la última copia.|已从上一份副本恢复 {}。
+{} rusak dan direset. Salinannya disimpan.|{} was damaged and reset. A copy was kept.|{} estaba dañado y se reinició. Se guardó una copia.|{} 已损坏并重置，副本已保留。
+{} tidak bisa dibaca.|{} could not be read.|No se pudo leer {}.|无法读取 {}。
