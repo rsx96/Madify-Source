@@ -1,5 +1,7 @@
 # Madify 2.0 "Forge" — manual smoke checklist
 
+> **Status:** passed manually by the user on 2026-12-22 (Madify 2.0.0, Windows 11).
+
 Run against a throwaway data folder so real history and settings stay untouched:
 
 ```powershell
