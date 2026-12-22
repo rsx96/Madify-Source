@@ -1,7 +1,30 @@
-# Madify 1.2 "Pro" — Design
+# Madify 2.0 "Forge" — the Pro release (Design)
 
 Date: 2026-12-22
-Status: draft for approval
+Status: approved by the owner (Option B; build a newer open-source Pro version that needs fewer future updates; release name delegated to the builder)
+
+**Release identity.** The installed product keeps the name **Madify** so
+existing installs (data folder, single-instance mutex, default-browser
+registration, updater repo, WebView2 user-data folder) upgrade in place
+without losing anything. The release is **Madify 2.0 "Forge"**, branded as
+the Pro release inside the app (About/version string) and in the README and
+CHANGELOG. "Forge" is the release codename, not a new binary name. The
+project stays **open source under the MIT license** with no new runtime
+dependencies, no telemetry, and no accounts.
+
+**Durability objective — fewer future updates.** Beyond shipping features,
+this release is built so it does not need a trail of follow-up fixes:
+- every new pure rule (shortcuts, site matching, zoom memory, palette
+  ranking, filtering, export, storage recovery, limits) is covered by tests;
+- storage is crash-safe, backed up and self-explaining instead of silently
+  resetting;
+- state loaded from disk is validated before use;
+- no path depends on one narrow WebView2 version (interface casts with
+  fallbacks);
+- CI (format, clippy, tests, build) blocks regressions once the fork is
+  pushed;
+- new features ship complete — no placeholder buttons, no dead shortcuts, no
+  half-wired strings — and every visible string exists in all four languages.
 
 Working copy: `Madify-Source` next to the docs/releases repo, cloned from
 `https://github.com/madriztra/Madify-Source` at commit `06d542e` (v1.1.2).
@@ -68,6 +91,9 @@ bar). The audits of v1.1.2 found that it sits in a cluster of finish problems:
    extension install is bounded and cleaned up on failure.
 8. **Quality gate.** Tests for all new pure logic and the hardened storage;
    CI workflow (format, clippy, tests, build); docs and translations updated.
+9. **Stay open source and durable.** MIT-licensed source with the full Pro
+   work included, no new crates, no telemetry; the completeness, test and CI
+   rules above are what keep future updates rare.
 
 ### Success criteria
 
@@ -232,7 +258,7 @@ existing behaviour (`app.rs:198` click-to-focus-and-select-all stays).
     wheel listener (non-passive, `preventDefault` when `ctrlKey`) that posts a
     zoom-in/out message to the host, which then runs the normal zoom command.
     Touchpad/touchscreen pinch-zoom and the browser's own zoom UI are out of
-    scope for 1.2.
+    scope for 2.0.
   - Switching to an internal page does not alter stored memory. Toggling zoom
     shows a brief "110%" badge over the content; it fades out (reuse the
     animation timer).
@@ -514,7 +540,9 @@ Small, targeted hardening that supports the goals:
       not published in this work).
   12. Size check against baseline; Private window smoke; session restore and
       normal quit still work.
-- Release docs: bump version to 1.2.0 in `Cargo.toml`; update source README
+- Release docs: bump version to 2.0.0 in `Cargo.toml` and brand it "Madify
+  2.0 Forge" in the About/version string (binary, data folder, mutex and
+  update repo stay "Madify" for in-place upgrades); update source README
   (features, shortcuts, project layout for new files), docs repo README
   feature list, shortcut table and CHANGELOG entry; translations for every
   new string in all four languages. Screenshots are refreshed only if the
