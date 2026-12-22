@@ -17,8 +17,6 @@ use windows::Win32::System::Threading::*;
 
 thread_local! {
     pub static ADBLOCK: Cell<bool> = const { Cell::new(true) };
-    /// Matikan akselerasi GPU (dipakai saat merekam layar dengan OBS).
-    pub static SOFT_GPU: Cell<bool> = const { Cell::new(false) };
     /// Tema gelap, dan warna latar sebelum halaman pertama tampil.
     pub static LOOK: Cell<(bool, u32)> = const { Cell::new((true, 0)) };
     static DNS_ON: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
@@ -119,30 +117,20 @@ pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// Argumen mesin web. Cache disk dibatasi 100 MB; tab dari situs yang sama berbagi satu proses.
-/// Mode rekam layar mematikan akselerasi GPU supaya jendela terlihat saat ditangkap OBS.
-fn gpu_args(base: &str, soft: bool) -> String {
-    if soft {
-        format!("{base} --disable-gpu")
-    } else {
-        base.to_string()
-    }
-}
-
-fn browser_args(soft: bool) -> String {
-    if let Ok(extra) = std::env::var("MADIFY_ARGS") {
-        return extra; // untuk membandingkan setelan mesin
-    }
-    gpu_args("--disk-cache-size=104857600 --process-per-site --disable-features=msWebOOUI,msPdfOOUI", soft)
-}
-
 pub fn create_env(dir: &Path, dns: &str) -> Res<()> {
     if write_dns(&dir.join("mesin").join("EBWebView"), dns) {
         DNS_ON.with(|d| *d.borrow_mut() = dns.into());
     }
     let opts = CoreWebView2EnvironmentOptions::default();
     unsafe {
-        opts.set_additional_browser_arguments(browser_args(SOFT_GPU.get()));
+        // Cache disk dibatasi 100 MB; tab dari situs yang sama berbagi satu proses.
+        let mut args = "--disk-cache-size=104857600 --process-per-site \
+                        --disable-features=msWebOOUI,msPdfOOUI"
+            .to_string();
+        if let Ok(extra) = std::env::var("MADIFY_ARGS") {
+            args = extra; // untuk membandingkan setelan mesin
+        }
+        opts.set_additional_browser_arguments(args);
         opts.set_language(crate::lang::code().into());
         opts.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
         opts.set_are_browser_extensions_enabled(true);
@@ -825,17 +813,6 @@ impl View {
             )?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn argumen_gpu() {
-        assert_eq!(gpu_args("a b", false), "a b");
-        assert_eq!(gpu_args("a b", true), "a b --disable-gpu");
     }
 }
 
