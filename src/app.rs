@@ -568,6 +568,61 @@ pub fn zoom_map_set(map: &mut HashMap<String, f64>, host: &str, z: f64) {
     }
 }
 
+const MARKS_MAX: usize = 10_000;
+
+/// Buang bookmark kosong atau ganda, isi judul yang hilang, dan batasi jumlahnya.
+fn clean_marks(v: Vec<Bookmark>) -> Vec<Bookmark> {
+    let mut out: Vec<Bookmark> = Vec::new();
+    for mut b in v {
+        b.url = b.url.trim().to_string();
+        b.title = b.title.trim().to_string();
+        if b.url.is_empty() || out.iter().any(|o| o.url == b.url) {
+            continue;
+        }
+        if b.title.is_empty() {
+            b.title = host_of(&b.url).to_string();
+        }
+        out.push(b);
+        if out.len() >= MARKS_MAX {
+            break;
+        }
+    }
+    out
+}
+
+/// Buang riwayat kosong, rapikan waktu yang mustahil, dan sisakan yang terbaru.
+fn clean_history(mut v: Vec<Visit>) -> Vec<Visit> {
+    let cap = now();
+    v.retain_mut(|h| {
+        h.url = h.url.trim().to_string();
+        if h.url.is_empty() {
+            return false;
+        }
+        h.time = h.time.min(cap);
+        h.title = h.title.trim().to_string();
+        if h.title.is_empty() {
+            h.title = host_of(&h.url).to_string();
+        }
+        true
+    });
+    let extra = v.len().saturating_sub(HISTORY_MAX);
+    v.drain(..extra);
+    v
+}
+
+/// Hanya kunci host yang wajar dan faktor zoom yang masuk akal yang dipertahankan.
+fn clean_zoom(m: HashMap<String, f64>) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    for (k, v) in m {
+        let k = k.trim().to_ascii_lowercase();
+        let ok = !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        if ok && v.is_finite() && (0.3..=4.0).contains(&v) && v != 1.0 {
+            zoom_map_set(&mut out, &k, v);
+        }
+    }
+    out
+}
+
 fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
     let want = Chord { vk, ctrl, shift, alt };
     if let Some(s) = SHORTCUTS.iter().find(|s| s.chords.contains(&want)) {
@@ -585,21 +640,26 @@ impl App {
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
         set.engine = set.engine.min(ENGINES.len() - 1);
+        set.discard_min = set.discard_min.min(720);
+        set.mem_limit = set.mem_limit.min(65536);
+        set.lang = set.lang.min(lang::LANGS.len() - 1);
+        set.dns = set.dns.min(ui::DNS.len() - 1);
+        set.accent = set.accent.min(ui::THEMES.len() - 1);
+        set.mode = set.mode.min(2);
         engine::ADBLOCK.set(set.adblock);
-        let marks = load(&dir, "bookmark.json").unwrap_or_else(|| {
-            [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
-                .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
-                .to_vec()
-        });
+        let marks = load(&dir, "bookmark.json")
+            .map(clean_marks)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| {
+                [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
+                    .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
+                    .to_vec()
+            });
         let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
         let zoom: HashMap<String, f64> = if private {
             HashMap::new()
         } else {
-            load::<Vec<(String, f64)>>(&dir, "zoom.json")
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|(h, z)| !h.is_empty() && z.is_finite() && (0.3..=4.0).contains(z) && *z != 1.0)
-                .collect()
+            clean_zoom(load::<Vec<(String, f64)>>(&dir, "zoom.json").unwrap_or_default().into_iter().collect())
         };
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
@@ -617,7 +677,7 @@ impl App {
             zoom_dirty: false,
             badge: None,
             toast,
-            history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
+            history: if private { vec![] } else { clean_history(load(&dir, "riwayat.json").unwrap_or_default()) },
             dir,
             history_dirty: false,
             saved_session: String::new(),
@@ -2734,6 +2794,40 @@ mod tests {
         assert_eq!(find_label(1, 0, false, false), tr("Ditemukan"));
         assert_eq!(find_label(0, 0, false, false), tr("Tidak ada hasil"));
         assert_eq!(find_label(5, 0, true, true), tr("Perlu WebView2 yang lebih baru"));
+    }
+
+    #[test]
+    fn bersihkan_data() {
+        let m = clean_marks(vec![
+            Bookmark { url: " https://a.com ".into(), title: "A".into() },
+            Bookmark { url: "".into(), title: "kosong".into() },
+            Bookmark { url: "https://a.com".into(), title: "A lagi".into() },
+            Bookmark { url: "https://b.com".into(), title: "  ".into() },
+        ]);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].url, "https://a.com");
+        assert_eq!(m[0].title, "A");
+        assert_eq!(m[1].title, "b.com");
+
+        let h = clean_history(vec![
+            Visit { url: "https://a.com/1".into(), title: "".into(), time: 5 },
+            Visit { url: "  ".into(), title: "x".into(), time: 6 },
+            Visit { url: "https://a.com/2".into(), title: "y".into(), time: u64::MAX },
+        ]);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].title, "a.com");
+        assert!(h[1].time <= now());
+        let many: Vec<Visit> = (0..HISTORY_MAX + 10).map(|i| Visit { url: format!("https://x/{i}"), title: "t".into(), time: i as u64 }).collect();
+        let kept = clean_history(many);
+        assert_eq!(kept.len(), HISTORY_MAX);
+        assert_eq!(kept[0].url, "https://x/10");
+
+        let z: HashMap<String, f64> = [("A.com".to_string(), 1.5), ("ok.com".into(), 0.0), ("b c".into(), 2.0), ("d.com".into(), f64::NAN), ("e.com".into(), 1.0)].into();
+        let z = clean_zoom(z);
+        assert_eq!(z.get("a.com"), Some(&1.5));
+        assert_eq!(z.get("ok.com"), None);
+        assert_eq!(z.get("e.com"), None);
+        assert_eq!(z.len(), 1);
     }
 
     #[test]
