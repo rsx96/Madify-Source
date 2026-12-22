@@ -74,16 +74,30 @@ impl Default for Settings {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Bookmark {
     pub url: String,
     pub title: String,
 }
 
+impl Default for Bookmark {
+    fn default() -> Self {
+        Self { url: String::new(), title: String::new() }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Visit {
     pub url: String,
     pub title: String,
     pub time: u64,
+}
+
+impl Default for Visit {
+    fn default() -> Self {
+        Self { url: String::new(), title: String::new(), time: 0 }
+    }
 }
 
 /// Satu tab yang disimpan untuk sesi: alamat, judul, dan apakah disematkan atau ikut grup warna.
@@ -98,11 +112,11 @@ pub struct SavedTab {
 }
 
 /// Grup tab: warna (1..=6), nama, dan apakah sedang dilipat.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct Group {
     pub color: u8,
     pub name: String,
-    #[serde(default)]
     pub collapsed: bool,
 }
 
@@ -145,27 +159,82 @@ pub fn data_dir() -> PathBuf {
     local.join("Madify")
 }
 
-pub fn load<T: DeserializeOwned>(dir: &Path, name: &str) -> Option<T> {
+/// Hasil membaca satu berkas data: pengguna perlu tahu bedanya hilang, rusak, dan pulih.
+pub enum Load<T> {
+    Missing,
+    Ok(T),
+    Recovered(T),
+    Corrupt,
+    Unavailable,
+}
+
+/// Nama cadangan yang belum dipakai: `{name}.{ext}-{waktu}`, lalu `-1`, `-2`, ...
+fn free_name(dir: &Path, name: &str, ext: &str) -> String {
+    let base = format!("{name}.{ext}-{}", now());
+    if !dir.join(&base).exists() {
+        return base;
+    }
+    (1..).map(|n| format!("{base}-{n}")).find(|f| !dir.join(f).exists()).unwrap_or(base)
+}
+
+pub fn load_checked<T: DeserializeOwned>(dir: &Path, name: &str) -> Load<T> {
     let path = dir.join(name);
-    let raw = std::fs::read(&path).ok()?;
-    match serde_json::from_slice(&raw) {
-        Ok(v) => Some(v),
-        Err(_) => {
-            // Jangan sampai berkas rusak tertimpa diam-diam: simpan salinannya.
-            let _ = std::fs::rename(&path, dir.join(format!("{name}.rusak")));
-            None
-        }
+    let raw = match std::fs::read(&path) {
+        Ok(r) => r,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Load::Missing,
+        Err(_) => return Load::Unavailable,
+    };
+    if let Ok(v) = serde_json::from_slice(&raw) {
+        return Load::Ok(v);
+    }
+    // Jangan sampai berkas rusak tertimpa diam-diam: pindahkan dengan nama unik.
+    let _ = std::fs::rename(&path, dir.join(free_name(dir, name, "rusak")));
+    match std::fs::read(dir.join(format!("{name}.bak"))).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+        Some(v) => Load::Recovered(v),
+        None => Load::Corrupt,
     }
 }
 
-/// Tulis ke berkas sementara lalu ganti, supaya data lama aman bila gagal di tengah jalan.
+pub fn load<T: DeserializeOwned>(dir: &Path, name: &str) -> Option<T> {
+    match load_checked(dir, name) {
+        Load::Ok(v) | Load::Recovered(v) => Some(v),
+        _ => None,
+    }
+}
+
+/// Tulis ke berkas sementara yang unik, paksa ke disk, lalu ganti nama.
+/// Berkas lama disimpan sebagai `{name}.bak` supaya `load_checked` bisa memulihkannya.
 pub fn save<T: Serialize + ?Sized>(dir: &Path, name: &str, value: &T) -> bool {
-    let tmp = dir.join(format!("{name}.tmp"));
-    serde_json::to_vec(value)
-        .ok()
-        .and_then(|raw| std::fs::write(&tmp, raw).ok())
-        .and_then(|_| std::fs::rename(&tmp, dir.join(name)).ok())
-        .is_some()
+    serde_json::to_vec(value).ok().is_some_and(|raw| write_atomic(dir, name, &raw))
+}
+
+fn write_atomic(dir: &Path, name: &str, raw: &[u8]) -> bool {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!("{name}.tmp-{}-{n}", std::process::id()));
+    let done = (|| -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(raw)?;
+        f.sync_all()?;
+        drop(f);
+        let main = dir.join(name);
+        let bak = dir.join(format!("{name}.bak"));
+        if main.exists() {
+            let _ = std::fs::remove_file(&bak);
+            std::fs::rename(&main, &bak)?;
+        }
+        if let Err(e) = std::fs::rename(&tmp, &main) {
+            let _ = std::fs::rename(&bak, &main);
+            return Err(e);
+        }
+        Ok(())
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done.is_ok()
 }
 
 pub fn now() -> u64 {
@@ -392,8 +461,34 @@ mod tests {
         assert!(save(&d, "a.json", &s) && save(&d, "a.json", &s));
         assert_eq!(load::<Settings>(&d, "a.json").unwrap().engine, 2);
         std::fs::write(d.join("a.json"), b"{rusak").unwrap();
-        assert!(load::<Settings>(&d, "a.json").is_none());
-        assert!(d.join("a.json.rusak").exists());
+        // Berkas rusak dipindahkan, lalu salinan .bak dari simpanan sebelumnya dipulihkan.
+        assert_eq!(load::<Settings>(&d, "a.json").unwrap().engine, 2);
+        assert!(std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().starts_with("a.json.rusak-")));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn simpan_atomik_dan_pulihkan() {
+        let d = std::env::temp_dir().join(format!("madify-pulih-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(matches!(load_checked::<Settings>(&d, "z.json"), Load::Missing));
+        assert!(save(&d, "z.json", &Settings { engine: 1, ..Default::default() }));
+        assert!(matches!(load_checked::<Settings>(&d, "z.json"), Load::Ok(s) if s.engine == 1));
+        assert!(save(&d, "z.json", &Settings { engine: 2, ..Default::default() }));
+        assert!(d.join("z.json.bak").exists());
+        std::fs::write(d.join("z.json"), b"{rusak").unwrap();
+        match load_checked::<Settings>(&d, "z.json") {
+            Load::Recovered(s) => assert_eq!(s.engine, 1),
+            _ => panic!("harus pulih dari salinan .bak"),
+        }
+        assert!(!d.join("z.json").exists());
+        // Kerusakan kedua tidak menimpa salinan pertama: namanya berbeda.
+        std::fs::write(d.join("z.json"), b"{rusak lagi").unwrap();
+        assert!(matches!(load_checked::<Settings>(&d, "z.json"), Load::Recovered(_)));
+        let names: Vec<String> = std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let quarantined: Vec<&String> = names.iter().filter(|n| n.starts_with("z.json.rusak-")).collect();
+        assert_eq!(quarantined.len(), 2, "{names:?}");
+        assert_ne!(quarantined[0], quarantined[1]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
