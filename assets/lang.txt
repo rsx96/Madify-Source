@@ -388,3 +388,9 @@ Pencarian cepat|Quick switcher|Búsqueda rápida|快速切换
 Tab ditutup|Closed tabs|Pestañas cerradas|已关闭的标签页
 Perintah|Commands|Comandos|命令
 Tab|Tab|Pestaña|标签页
+Ubah bookmark|Edit bookmark|Editar marcador|编辑书签
+Ekspor bookmark|Export bookmarks|Exportar marcadores|导出书签
+Simpan bookmark sebagai berkas HTML|Save bookmarks as an HTML file|Guardar marcadores como archivo HTML|将书签保存为 HTML 文件
+Ekspor|Export|Exportar|导出
+Bookmark diekspor.|Bookmarks exported.|Marcadores exportados.|书签已导出。
+Ekspor gagal.|Export failed.|La exportación falló.|导出失败。

@@ -332,9 +332,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             SetBkColor(dc, bg);
             return LRESULT(brush.0 as isize);
         }
-        WM_COMMAND if lp.0 != 0 => match (wp.0 >> 16) as u32 {
-            EN_CHANGE if !SETTING_TEXT.get() => dispatch(Ev::UrlTyped),
-            EN_KILLFOCUS => dispatch(Ev::UrlBlur),
+        WM_COMMAND if lp.0 != 0 => match ((wp.0 >> 16) as u32, wp.0 & 0xffff) {
+            (EN_CHANGE, 4) => dispatch(app::Ev::ListTyped),
+            (EN_CHANGE, _) if !SETTING_TEXT.get() => dispatch(Ev::UrlTyped),
+            (EN_KILLFOCUS, 1) => dispatch(Ev::UrlBlur),
             _ => {}
         },
         WM_SIZE => dispatch(Ev::Size(wp.0 as u32 == SIZE_MINIMIZED)),
@@ -596,6 +597,32 @@ unsafe extern "system" fn ext_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return LRESULT(0);
     }
     DefWindowProcW(hwnd, msg, wp, lp)
+}
+
+/// Dialog simpan berkas, untuk ekspor bookmark.
+pub fn save_file(owner: HWND, name: &str) -> Option<PathBuf> {
+    let mut buf = [0u16; 1024];
+    for (i, c) in name.encode_utf16().take(1000).enumerate() {
+        buf[i] = c;
+    }
+    let filter: Vec<u16> = "HTML\0*.html\0\0".encode_utf16().collect();
+    let title = HSTRING::from(lang::tr("Ekspor bookmark"));
+    let mut o = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: PWSTR(buf.as_mut_ptr()),
+        nMaxFile: buf.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        lpstrDefExt: w!("html"),
+        Flags: OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR,
+        ..Default::default()
+    };
+    if !unsafe { GetSaveFileNameW(&mut o) }.as_bool() {
+        return None;
+    }
+    let n = buf.iter().position(|c| *c == 0)?;
+    Some(String::from_utf16_lossy(&buf[..n]).into())
 }
 
 /// Dialog pilih gambar untuk wallpaper.

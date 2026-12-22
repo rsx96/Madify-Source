@@ -16,6 +16,7 @@ pub enum Role {
     Dialog = 2,
     Find = 3,
     Switch = 4,
+    ListEdit = 5,
 }
 
 #[derive(Clone, Copy)]
@@ -190,6 +191,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             if data == Role::Switch as usize && matches!(vk, VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE | VK_TAB) {
                 post(Ev::SwitchKey(vk.0));
+                return LRESULT(0);
+            }
+            if data == Role::ListEdit as usize && vk == VK_ESCAPE {
+                post(Ev::ListEsc);
                 return LRESULT(0);
             }
         }

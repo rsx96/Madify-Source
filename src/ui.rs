@@ -85,10 +85,11 @@ enum Kind {
     Menu(Vec<Item>),
     /// Teks, label tombol utama, aksi, dan apakah ada tombol Batal.
     Ask(String, &'static str, Option<Ev>, bool),
-    /// Dialog tambah bookmark manual, dengan dua kotak isian.
+    /// Dialog tambah atau ubah bookmark manual, dengan dua kotak isian.
     AddMark {
         title: HWND,
         url: HWND,
+        edit: Option<usize>,
     },
     /// Dialog ganti nama grup tab, dengan satu kotak isian.
     Rename {
@@ -1188,6 +1189,8 @@ impl App {
                 }
                 self.button_row(&c, row(y), "\u{E8B5}", "Impor bookmark", "Dari Chrome, Edge, Brave, Vivaldi, atau Opera di komputer ini", "Impor", 9, false);
                 y += rh + gap;
+                self.button_row(&c, row(y), "\u{E74E}", "Ekspor bookmark", "Simpan bookmark sebagai berkas HTML", "Ekspor", 10, false);
+                y += rh + gap;
                 let dir = self.dir.display().to_string();
                 self.button_row(&c, row(y), "\u{E8B7}", "Folder data", &dir, "Buka folder", 3, false);
                 y += rh + gap;
@@ -1625,6 +1628,11 @@ impl App {
                     }
                 }
                 9 => self.modals.push(Modal::ImportMenu),
+                10 => {
+                    if let Some(p) = crate::save_file(self.hwnd, "bookmark.html") {
+                        self.handle(Ev::ExportMarks(p));
+                    }
+                }
                 _ => self.handle(Ev::Douse),
             },
         }
@@ -1648,8 +1656,11 @@ impl App {
         let x = (area.right - w) / 2;
         let rh = s(64);
         let n = self.row_count();
-        self.scroll_max = (s(150) + n as i32 * rh + s(20) - (area.bottom - area.top)).max(0);
-        let y0 = area.top + s(20) - self.scroll;
+        let shown = self.shown_rows();
+        let ns = shown.len();
+        let list = matches!(page, Page::History | Page::Bookmarks);
+        self.scroll_max = (s(150) + ns as i32 * rh + s(20) - (area.bottom - area.top)).max(0);
+        let y0 = area.top + if list { s(72) } else { s(20) } - self.scroll;
         let hero = rect(x, y0, w, s(104));
         let (glyph, sub) = match page {
             Page::History => ("\u{E81C}", trf("{} kunjungan tersimpan di komputer ini", &[&n])),
@@ -1668,31 +1679,36 @@ impl App {
         if n == 0 {
             let m = if page == Page::History { tr("Belum ada riwayat") } else { tr("Belum ada bookmark. Klik bintang di kotak alamat untuk menambah.") };
             self.empty(&c, rect(x, y1, w, s(160)), glyph, m);
+        } else if ns == 0 {
+            self.empty(&c, rect(x, y1, w, s(160)), "\u{E721}", tr("Tidak ada hasil"));
+        }
+        if list && !self.list_q.is_empty() {
+            self.button(&c, rect(x + w - s(32), area.top + s(18), s(22), s(22)), "\u{E711}", Hit::ListClear, true, None);
         }
         let first = ((area.top - y1) / rh).max(0) as usize;
-        for i in first..n {
-            let y = y1 + i as i32 * rh;
+        for (pos, di) in shown.iter().enumerate().skip(first) {
+            let y = y1 + pos as i32 * rh;
             if y > area.bottom {
                 break;
             }
-            let (title, sub, right, del) = self.row(i);
+            let (title, sub, right, del) = self.row(*di);
             let r = rect(x, y, w, rh - s(8));
-            let g = self.glow(Hit::Row(i)).max(self.glow(Hit::RowDel(i)));
+            let g = self.glow(Hit::Row(*di)).max(self.glow(Hit::RowDel(*di)));
             self.card(&c, &r, if page == Page::Memory { 0.0 } else { g });
             if page != Page::Memory {
-                self.hits.push((r, Hit::Row(i)));
+                self.hits.push((r, Hit::Row(*di)));
             }
             let cy = (r.top + r.bottom) / 2;
             let mut end = r.right - s(16);
             let mut l = x + s(18);
             if page == Page::Memory {
-                self.chip(&c, l, cy, s(34), if i == 0 { "\u{ECAD}" } else { "\u{E950}" });
+                self.chip(&c, l, cy, s(34), if *di == 0 { "\u{ECAD}" } else { "\u{E950}" });
                 l += s(48);
                 let max = self.mem.iter().map(|m| m.1).max().unwrap_or(1).max(1);
                 let full = s(240).min(w / 3);
                 let bar = rect(end - s(84) - full, cy - s(4), full, s(8));
                 c.round(&bar, s(4), op(k.hover));
-                let bw = (full as u64 * self.mem[i].1 / max) as i32;
+                let bw = (full as u64 * self.mem[*di].1 / max) as i32;
                 c.round2(&rect(bar.left, bar.top, bw.max(s(8)), s(8)), s(4), ga, gb);
                 c.text(&right, &rect(end - s(78), r.top, s(78), r.bottom - r.top), &self.fonts.semi, k.text, RIGHT);
                 end = bar.left - s(12);
@@ -1701,14 +1717,14 @@ impl App {
                 l += s(42);
                 if del {
                     let d = rect(end - s(32), cy - s(16), s(32), s(32));
-                    let v = self.glow(Hit::RowDel(i));
+                    let v = self.glow(Hit::RowDel(*di));
                     if v > 0.0 {
                         c.round(&d, s(10), ((v * 255.0) as u32) << 24 | 0xe0263c);
                     }
                     if g > 0.0 {
                         c.text("\u{E74D}", &d, &self.fonts.icon, lerp(k.dim, 0xffffff, v), CENTER);
                     }
-                    self.hits.push((d, Hit::RowDel(i)));
+                    self.hits.push((d, Hit::RowDel(*di)));
                     end -= s(42);
                 }
                 if !right.is_empty() {
@@ -1917,7 +1933,12 @@ impl App {
                     let Some(url) = url else { continue };
                     let del = if page == Page::Bookmarks { Ev::DelBookmark(i) } else { Ev::DelHistory(i) };
                     let name = if page == Page::Bookmarks { "Hapus bookmark" } else { "Hapus dari riwayat" };
-                    let v = vec![item("\u{E8A7}", "Buka di tab baru", "", Some(Ev::Go(url))), sep(), item("\u{E74D}", name, "", Some(del))];
+                    let mut v = vec![item("\u{E8A7}", "Buka di tab baru", "", Some(Ev::Go(url)))];
+                    if page == Page::Bookmarks {
+                        v.push(item("\u{E8AC}", "Ubah bookmark", "", Some(Ev::EditMark(i))));
+                    }
+                    v.push(sep());
+                    v.push(item("\u{E74D}", name, "", Some(del)));
                     self.open_menu(v, 240, 8, None);
                 }
                 Modal::ExtMenu => {
@@ -2140,6 +2161,16 @@ impl App {
 
     /// Dialog tambah bookmark manual: dua kotak EDIT asli di atas jendela menu.
     pub(super) fn open_add_mark(&mut self) {
+        self.open_mark(None);
+    }
+
+    pub(super) fn open_edit_mark(&mut self, i: usize) {
+        if i < self.marks.len() {
+            self.open_mark(Some(i));
+        }
+    }
+
+    fn open_mark(&mut self, edit: Option<usize>) {
         let (w, h) = (self.s(430), self.s(226));
         let mut r = RECT::default();
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
@@ -2171,7 +2202,14 @@ impl App {
             }
             crate::input::attach(e, crate::input::Role::Dialog);
         }
-        self.show_pop(Pop { kind: Kind::AddMark { title, url }, sel: 1, tag: 0, w, h }, p);
+        if let Some(b) = edit.and_then(|i| self.marks.get(i)) {
+            let (t, u) = (HSTRING::from(b.title.clone()), HSTRING::from(b.url.clone()));
+            unsafe {
+                let _ = SendMessageW(title, WM_SETTEXT, None, Some(LPARAM(t.as_ptr() as isize)));
+                let _ = SendMessageW(url, WM_SETTEXT, None, Some(LPARAM(u.as_ptr() as isize)));
+            }
+        }
+        self.show_pop(Pop { kind: Kind::AddMark { title, url, edit }, sel: 1, tag: 0, w, h }, p);
         let _ = unsafe { SetFocus(Some(title)) };
     }
 
@@ -2252,7 +2290,7 @@ impl App {
         }
         if let Some(p) = self.pop.take() {
             match &p.kind {
-                Kind::AddMark { title, url } => unsafe {
+                Kind::AddMark { title, url, .. } => unsafe {
                     let _ = DestroyWindow(*title);
                     let _ = DestroyWindow(*url);
                 },
@@ -2349,18 +2387,22 @@ impl App {
                 return;
             }
         }
-        if let Some(Kind::AddMark { title, url }) = self.pop.as_ref().map(|p| &p.kind) {
-            let (te, ue) = (*title, *url);
+        if let Some(Kind::AddMark { title, url, edit }) = self.pop.as_ref().map(|p| &p.kind) {
+            let (te, ue, edit) = (*title, *url, *edit);
             if at == 1 {
                 let (name, addr) = (win_text(te), win_text(ue));
                 if !addr.trim().is_empty() {
                     let u = store::resolve(addr.trim(), self.set.engine);
                     let title = if name.trim().is_empty() { host_of(&u).to_string() } else { name.trim().to_string() };
-                    if !self.marks.iter().any(|m| m.url == u) {
+                    let ganda = self.marks.iter().enumerate().any(|(j, m)| m.url == u && Some(j) != edit);
+                    if !ganda {
                         if let Some(bytes) = self.fav_bytes.get(host_of(&u)) {
                             let _ = std::fs::write(store::icon_file(&self.dir, host_of(&u)), bytes);
                         }
-                        self.marks.push(Bookmark { url: u, title });
+                        match edit {
+                            Some(i) if i < self.marks.len() => self.marks[i] = Bookmark { url: u, title },
+                            _ => self.marks.push(Bookmark { url: u, title }),
+                        }
                         self.save_marks();
                     }
                 }
@@ -2626,9 +2668,15 @@ impl App {
                     c.text(tr(if i == 1 { "Simpan" } else { "Batal" }), &b[i], &self.fonts.semi, if i == 1 { 0xffffff } else { k.text }, CENTER);
                 }
             }
-            Kind::AddMark { .. } => {
+            Kind::AddMark { edit, .. } => {
                 c.round2(&rect(-s(4), -s(6), p.w + s(8), s(10)), s(2), ga, gb);
-                c.text(tr("Tambah bookmark"), &rect(s(20), s(16), p.w - s(40), s(26)), &self.fonts.title, k.text, LEFT);
+                c.text(
+                    tr(if edit.is_some() { "Ubah bookmark" } else { "Tambah bookmark" }),
+                    &rect(s(20), s(16), p.w - s(40), s(26)),
+                    &self.fonts.title,
+                    k.text,
+                    LEFT,
+                );
                 c.text(tr("Nama"), &rect(s(22), s(34), p.w - s(40), s(16)), &self.fonts.small, k.dim, LEFT);
                 c.text(tr("Alamat"), &rect(s(22), s(104), p.w - s(40), s(16)), &self.fonts.small, k.dim, LEFT);
                 let b = self.ask_buttons(p);

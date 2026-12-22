@@ -202,6 +202,9 @@ pub enum Ev {
     /// Label zoom di layar sudah cukup lama tampil.
     BadgeEnd,
     PopBlur,
+    /// Ketikan di kotak cari halaman riwayat/bookmark, dan Esc di sana.
+    ListTyped,
+    ListEsc,
     DlNew(u64, ICoreWebView2DownloadOperation),
     DlTick,
     LoginDone,
@@ -215,6 +218,10 @@ pub enum Ev {
     Pip(u64, bool, bool),
     /// Impor bookmark dari berkas browser lain.
     Import(PathBuf),
+    /// Simpan bookmark ke berkas HTML.
+    ExportMarks(PathBuf),
+    /// Ubah bookmark yang sudah ada.
+    EditMark(usize),
     Ext(ExtEv),
     ExtMsg,
 }
@@ -267,6 +274,7 @@ enum Hit {
     ClearHistory,
     AddMark,
     ShieldAllow(usize),
+    ListClear,
     Close,
     Max,
     Min,
@@ -439,9 +447,12 @@ pub struct App {
     hwnd: HWND,
     pub edit: HWND,
     popup: HWND,
-    /// Jendela kecil bilah pencarian dan kotak isiannya.
+    /// Kotak isian dan daftar tab.
     find_hwnd: HWND,
     find_edit: HWND,
+    /// Kotak cari di halaman riwayat dan bookmark.
+    list_edit: HWND,
+    list_q: String,
     find_open: bool,
     find_tab: u64,
     find_term: String,
@@ -705,7 +716,31 @@ fn load_or<T: serde::de::DeserializeOwned>(dir: &std::path::Path, name: &str, no
     }
 }
 
+/// Urutan baris daftar yang cocok dengan ketikan, dicocokkan ke judul atau alamat.
+pub fn filter_rows(q: &str, rows: &[(String, String)]) -> Vec<usize> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return (0..rows.len()).collect();
+    }
+    rows.iter().enumerate().filter(|(_, (t, u))| t.to_lowercase().contains(&q) || u.to_lowercase().contains(&q)).map(|(i, _)| i).collect()
+}
+
 const MARKS_MAX: usize = 10_000;
+
+/// Bookmark sebagai berkas HTML gaya Netscape, yang bisa diimpor browser lain.
+pub fn netscape_bookmarks(v: &[Bookmark]) -> String {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+    let mut out = String::from(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    );
+    for b in v {
+        out.push_str(&format!("    <DT><A HREF=\"{}\">{}</A>\n", esc(&b.url), esc(&b.title)));
+    }
+    out += "</DL><p>\n";
+    out
+}
 
 /// Satu baris di jendela pencarian cepat.
 #[derive(Clone)]
@@ -873,6 +908,8 @@ impl App {
             marks,
             find_hwnd,
             find_edit: HWND(std::ptr::null_mut()),
+            list_edit: HWND(std::ptr::null_mut()),
+            list_q: String::new(),
             find_open: false,
             find_tab: 0,
             find_term: String::new(),
@@ -1399,6 +1436,10 @@ impl App {
     }
 
     fn open_page(&mut self, p: Page) {
+        self.list_q.clear();
+        if !self.list_edit.0.is_null() {
+            let _ = unsafe { SetWindowTextW(self.list_edit, &HSTRING::from("")) };
+        }
         let url = p.info().map_or("madify://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
@@ -1907,6 +1948,11 @@ impl App {
                 }
             }
             Ev::Import(f) => self.import(&f),
+            Ev::ExportMarks(f) => match std::fs::write(&f, netscape_bookmarks(&self.marks)) {
+                Ok(_) => self.modals.push(Modal::Msg(tr("Bookmark diekspor.").into())),
+                Err(e) => self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Ekspor gagal.")))),
+            },
+            Ev::EditMark(i) => self.open_edit_mark(i),
             Ev::Ext(e) => self.ext_event(e),
             Ev::ExtMsg => self.ext_msg(),
             Ev::Wheel(d) if self.over_side() => self.side_scroll -= d * self.s(74) / 120,
@@ -2081,6 +2127,14 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd), 5);
                 }
                 paint = false;
+            }
+            Ev::ListTyped => {
+                self.list_typed();
+                paint = false;
+            }
+            Ev::ListEsc => {
+                self.list_clear();
+                paint = true;
             }
             Ev::PopBlur => {
                 // Abaikan kabar basi bila menu lain sudah terbuka lagi.
@@ -2831,6 +2885,42 @@ impl App {
                 }
             }
         }
+        if matches!(self.cur().page, Page::History | Page::Bookmarks) && !min {
+            if self.list_edit.0.is_null() {
+                let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.hwnd, GWLP_HINSTANCE) } as *mut _);
+                if let Ok(e) = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        w!("EDIT"),
+                        None,
+                        WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                        0,
+                        0,
+                        10,
+                        10,
+                        Some(self.hwnd),
+                        Some(HMENU(4 as _)),
+                        Some(inst),
+                        None,
+                    )
+                } {
+                    self.list_edit = e;
+                    unsafe {
+                        let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+                    }
+                    crate::input::attach(e, crate::input::Role::ListEdit);
+                }
+            }
+            let w = self.s(860).min(self.content.right - self.s(40));
+            let x = (self.content.right - w) / 2;
+            unsafe {
+                let _ =
+                    SetWindowPos(self.list_edit, None, x, self.content.top + self.s(14), (w - self.s(44)).max(0), self.s(30), SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = ShowWindow(self.list_edit, SW_SHOWNA);
+            }
+        } else if !self.list_edit.0.is_null() {
+            let _ = unsafe { ShowWindow(self.list_edit, SW_HIDE) };
+        }
         let t = &self.tabs[active];
         let now = (t.id, t.address().to_string());
         if now != self.shown_url && !(self.typed && now.0 == self.shown_url.0) {
@@ -3014,6 +3104,7 @@ impl App {
                     self.save_settings();
                 }
             }
+            Hit::ListClear => self.list_clear(),
             Hit::Nav(i) => {
                 self.section = i;
                 self.scroll = 0;
@@ -3082,6 +3173,31 @@ impl App {
             Page::Memory => self.mem.len(),
             _ => 0,
         }
+    }
+
+    /// Indeks baris (urutan tampil) yang lolos saringan kotak cari.
+    fn shown_rows(&self) -> Vec<usize> {
+        let page = self.tabs.get(self.active).map_or(Page::Home, |t| t.page);
+        let rows: Vec<(String, String)> = match page {
+            Page::History => self.history.iter().rev().map(|v| (v.title.clone(), v.url.clone())).collect(),
+            Page::Bookmarks => self.marks.iter().map(|m| (m.title.clone(), m.url.clone())).collect(),
+            _ => return (0..self.row_count()).collect(),
+        };
+        filter_rows(&self.list_q, &rows)
+    }
+
+    fn list_typed(&mut self) {
+        self.list_q = win_text(self.list_edit);
+        self.scroll = 0;
+    }
+
+    fn list_clear(&mut self) {
+        self.list_q.clear();
+        if !self.list_edit.0.is_null() {
+            let _ = unsafe { SetWindowTextW(self.list_edit, &HSTRING::from("")) };
+        }
+        self.scroll = 0;
+        self.focus_content();
     }
 
     /// Judul, keterangan, teks kanan, bisa dihapus.
@@ -3276,6 +3392,25 @@ mod tests {
         assert_eq!(z.get("ok.com"), None);
         assert_eq!(z.get("e.com"), None);
         assert_eq!(z.len(), 1);
+    }
+
+    #[test]
+    fn saring_daftar() {
+        let rows = vec![("YouTube".to_string(), "https://youtube.com".to_string()), ("Rust".to_string(), "https://rust-lang.org".to_string())];
+        assert_eq!(filter_rows("", &rows), vec![0, 1]);
+        assert_eq!(filter_rows("you", &rows), vec![0]);
+        assert_eq!(filter_rows("LANG", &rows), vec![1]);
+        assert!(filter_rows("tidak ada", &rows).is_empty());
+    }
+
+    #[test]
+    fn ekspor_bookmark() {
+        let v = vec![Bookmark { url: "https://a.com/?x=1&y=2".into(), title: "A <b>".into() }, Bookmark { url: "https://b.com".into(), title: "B".into() }];
+        let h = netscape_bookmarks(&v);
+        assert!(h.starts_with("<!DOCTYPE NETSCAPE-Bookmark-file-1>"));
+        assert!(h.contains("<A HREF=\"https://a.com/?x=1&amp;y=2\">A &lt;b&gt;</A>"));
+        assert!(h.trim_end().ends_with("</DL><p>"));
+        assert_eq!(h.matches("<DT>").count(), 2);
     }
 
     #[test]
