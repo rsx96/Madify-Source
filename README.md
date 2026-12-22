@@ -59,6 +59,10 @@ Please keep the code style consistent with what is already there. By contributin
 
 Google sign-in needs a `google.json` OAuth client file from Google Cloud. It is read at build time (and at runtime from beside `Madify.exe` or the data folder) and is intentionally **git-ignored** — it is never committed. The browser builds and runs fine without it; Google sign-in is simply disabled.
 
+## Recording with OBS
+
+OBS can capture Madify with a **Window Capture** source, but only when the source's *Capture Method* is **Modern (WGC)**. Open the source's properties and pick it; the legacy *(BitBlt)* method cannot see WebView2's page content, so you get the tab bar and toolbar but a black page area. Turning off hardware acceleration does not change that. If *Modern (WGC)* is unavailable, use a **Display Capture** source instead.
+
 ## License
 
 [MIT](LICENSE) © 2026 madriztra.
