@@ -15,6 +15,7 @@ pub enum Role {
     Address = 1,
     Dialog = 2,
     Find = 3,
+    Switch = 4,
 }
 
 #[derive(Clone, Copy)]
@@ -185,6 +186,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
             if data == Role::Find as usize && matches!(vk, VK_RETURN | VK_ESCAPE | VK_F3) {
                 post(Ev::FindKey(vk.0));
+                return LRESULT(0);
+            }
+            if data == Role::Switch as usize && matches!(vk, VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE | VK_TAB) {
+                post(Ev::SwitchKey(vk.0));
                 return LRESULT(0);
             }
         }

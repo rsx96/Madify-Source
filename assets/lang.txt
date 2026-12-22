@@ -384,3 +384,7 @@ Tab Bara tidak menyimpan pengaturan shields.|Ember tabs do not keep shield setti
 Cookie dan data situs|Cookies and site data|Cookies y datos de sitios|Cookie 和网站数据
 Cache|Cache|Caché|缓存
 Sebagian data situs gagal dihapus.|Some site data could not be cleared.|No se pudieron borrar todos los datos de sitios.|部分网站数据未能清除。
+Pencarian cepat|Quick switcher|Búsqueda rápida|快速切换
+Tab ditutup|Closed tabs|Pestañas cerradas|已关闭的标签页
+Perintah|Commands|Comandos|命令
+Tab|Tab|Pestaña|标签页

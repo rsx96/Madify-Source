@@ -93,6 +93,8 @@ enum Kind {
     Shield { host: String, count: u64, on: bool },
     /// Pilih data yang akan dihapus: riwayat, cookie dan data situs, cache.
     ClearData { hist: bool, cookie: bool, cache: bool },
+    /// Palet pencarian cepat dengan kotak isian dan baris hasil.
+    Switcher { edit: HWND, rows: Vec<SwitchRow>, shown: Vec<usize>, sel: i32 },
 }
 
 pub struct Pop {
@@ -1852,8 +1854,85 @@ impl App {
                     let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
                     self.show_pop(Pop { kind: Kind::ClearData { hist: false, cookie: false, cache: false }, sel: 3, tag: 0, w, h }, p);
                 }
+                Modal::Switcher => self.open_switch(),
                 other => self.modals.push(other),
             }
+        }
+    }
+
+    /// Palet pencarian cepat: tab, tab tertutup, riwayat, bookmark, dan perintah dalam satu kotak.
+    fn open_switch(&mut self) {
+        let rows = self.switch_rows();
+        let (w, h) = (self.s(560), self.s(430));
+        let mut r = RECT::default();
+        let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
+        let p = POINT { x: (r.left + r.right - w) / 2, y: (r.top + r.bottom - h) / 2 };
+        let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.menu, GWLP_HINSTANCE) } as *mut _);
+        let edit = unsafe {
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("EDIT"), None,
+                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                self.s(46), self.s(14), w - self.s(60), self.s(26),
+                Some(self.menu), Some(HMENU(3 as _)), Some(inst), None,
+            )
+        }
+        .unwrap_or_default();
+        unsafe { let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+        crate::input::attach(edit, crate::input::Role::Switch);
+        let shown = switch_filter(&rows, "");
+        self.show_pop(Pop { kind: Kind::Switcher { edit, rows, shown, sel: 0 }, sel: 0, tag: 0, w, h }, p);
+        let _ = unsafe { SetFocus(Some(edit)) };
+    }
+
+    pub(super) fn switch_typed(&mut self) {
+        let Some(Kind::Switcher { edit, rows, shown, sel }) = self.pop.as_mut().map(|p| &mut p.kind) else { return };
+        let q = win_text(*edit);
+        *shown = switch_filter(rows, &q);
+        *sel = if shown.is_empty() { -1 } else { 0 };
+        let _ = unsafe { InvalidateRect(Some(self.menu), None, false) };
+    }
+
+    pub(super) fn switch_key(&mut self, vk: u16) {
+        let Some(Kind::Switcher { shown, sel, .. }) = self.pop.as_mut().map(|p| &mut p.kind) else { return };
+        let n = shown.len() as i32;
+        let act = match VIRTUAL_KEY(vk) {
+            VK_ESCAPE => 1,
+            VK_RETURN if *sel >= 0 => 2,
+            VK_DOWN | VK_TAB if n > 0 => {
+                *sel = (*sel + 1).rem_euclid(n);
+                0
+            }
+            VK_UP if n > 0 => {
+                *sel = (*sel - 1).rem_euclid(n);
+                0
+            }
+            _ => 0,
+        };
+        let sel = *sel;
+        if act == 1 {
+            self.close_pop();
+        } else if act == 2 {
+            self.switch_choose(sel);
+        }
+        let _ = unsafe { InvalidateRect(Some(self.menu), None, false) };
+    }
+
+    pub(super) fn switch_choose(&mut self, at: i32) {
+        let row = match self.pop.as_ref().map(|p| &p.kind) {
+            Some(Kind::Switcher { rows, shown, .. }) => shown.get(at.max(0) as usize).and_then(|i| rows.get(*i)).cloned(),
+            _ => None,
+        };
+        let Some(row) = row else { return };
+        self.close_pop();
+        self.pop_closed = None;
+        match row.act {
+            SwitchAct::Tab(id) => {
+                if let Some(i) = self.index(id) {
+                    self.activate(i);
+                }
+            }
+            SwitchAct::Url(u) => self.open_new(&u),
+            SwitchAct::Cmd(c) => self.command(c),
         }
     }
 
@@ -1995,7 +2074,7 @@ impl App {
     fn show_pop(&mut self, pop: Pop, p: POINT) {
         let (w, h) = (pop.w, pop.h);
         // Dialog dengan kotak EDIT jangan ditangkap tetikusnya, supaya kotaknya bisa diklik.
-        let grab = !matches!(pop.kind, Kind::AddMark { .. } | Kind::Rename { .. });
+        let grab = !matches!(pop.kind, Kind::AddMark { .. } | Kind::Rename { .. } | Kind::Switcher { .. });
         self.hide_suggest();
         self.pop = Some(pop);
         unsafe {
@@ -2020,6 +2099,9 @@ impl App {
                     let _ = DestroyWindow(*url);
                 },
                 Kind::Rename { edit, .. } => unsafe {
+                    let _ = DestroyWindow(*edit);
+                },
+                Kind::Switcher { edit, .. } => unsafe {
                     let _ = DestroyWindow(*edit);
                 },
                 _ => {}
@@ -2062,6 +2144,15 @@ impl App {
                 }
                 let b = self.ask_buttons(p);
                 (0..2).find(|i| hit(&b[*i as usize], x, y)).map_or(-1, |i| i as i32 + 3)
+            }
+            Kind::Switcher { shown, .. } => {
+                let s = |v: i32| self.s(v);
+                let i = (y - s(52)) / s(46);
+                if y >= s(52) && i >= 0 && (i as usize) < shown.len() {
+                    i
+                } else {
+                    -1
+                }
             }
         }
     }
@@ -2133,6 +2224,10 @@ impl App {
             }
             self.close_pop();
             self.pop_closed = None;
+            return;
+        }
+        if let Some(Kind::Switcher { .. }) = self.pop.as_ref().map(|p| &p.kind) {
+            self.switch_choose(at);
             return;
         }
         if let Some(Kind::Shield { .. }) = self.pop.as_ref().map(|p| &p.kind) {
@@ -2230,6 +2325,7 @@ impl App {
                     let d = if VIRTUAL_KEY(vk) == VK_UP || VIRTUAL_KEY(vk) == VK_LEFT { 4 } else { 1 };
                     p.sel = (p.sel + d) % 5;
                 }
+                Kind::Switcher { .. } => {}
             },
             _ => return,
         }
@@ -2423,6 +2519,26 @@ impl App {
                     }
                     let fg = if i == 1 { if any { 0xffffff } else { k.dim } } else { k.text };
                     c.text(if i == 1 { tr("Hapus data") } else { tr("Batal") }, &b[i], &self.fonts.semi, fg, CENTER);
+                }
+            }
+            Kind::Switcher { rows, shown, sel, .. } => {
+                c.text("\u{E721}", &rect(s(14), s(12), s(28), s(30)), &self.fonts.icon, k.dim, CENTER);
+                for (n, i) in shown.iter().enumerate() {
+                    let row = &rows[*i];
+                    let r = rect(s(10), s(52) + n as i32 * s(46), p.w - s(20), s(42));
+                    if r.bottom > p.h {
+                        break;
+                    }
+                    let on = *sel == n as i32;
+                    if on {
+                        c.round2(&r, s(10), 0x4c << 24 | ga & 0xffffff, 0x24 << 24 | gb & 0xffffff);
+                    }
+                    let g = rect(r.left + s(8), r.top + s(7), s(28), s(28));
+                    c.round(&g, s(8), op(k.hover));
+                    c.text(row.glyph, &g, &self.fonts.icon, if on { self.ac() } else { k.dim }, CENTER);
+                    c.text(&row.title, &RECT { left: r.left + s(46), top: r.top + s(3), right: r.right - s(90), bottom: r.top + s(22) }, &self.fonts.ui, k.text, LEFT);
+                    c.text(&row.sub, &RECT { left: r.left + s(46), top: r.top + s(20), right: r.right - s(12), bottom: r.bottom }, &self.fonts.small, k.dim, LEFT);
+                    c.text(tr(row.group), &RECT { right: r.right - s(10), ..r }, &self.fonts.tiny, k.dim, RIGHT);
                 }
             }
             Kind::Ask(text, ok, ev, cancel) => {

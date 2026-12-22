@@ -64,7 +64,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader, DevTools, Find, FindNext, FindPrev,
+    Pip, SideTabs, Extensions, Reader, DevTools, Find, FindNext, FindPrev, Switcher,
 }
 
 pub enum ExtEv {
@@ -162,6 +162,9 @@ pub enum Ev {
     FindTyped,
     FindKey(u16),
     FindClick(i32, i32),
+    /// Ketikan di kotak pencarian cepat, tombol yang ditekan di sana, dan baris yang dipilih.
+    SwitchTyped,
+    SwitchKey(u16),
     /// Roda tetikus dengan Ctrl di halaman: +1 memperbesar, -1 memperkecil.
     ZoomWheel(i32),
     /// Label zoom di layar sudah cukup lama tampil.
@@ -206,6 +209,8 @@ pub enum Modal {
     ConfirmClearHistory,
     /// Pilih data yang akan dihapus.
     ClearData,
+    /// Palet pencarian cepat.
+    Switcher,
     Private,
     Destroy,
 }
@@ -539,6 +544,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { label: "Perbesar", keys: "Ctrl+=", cmd: Cmd::ZoomIn, chords: &[ch(VK_OEM_PLUS, true, false, false), ch(VK_OEM_PLUS, true, true, false), ch(VK_ADD, true, false, false)] },
     Shortcut { label: "Perkecil", keys: "Ctrl+-", cmd: Cmd::ZoomOut, chords: &[ch(VK_OEM_MINUS, true, false, false), ch(VK_SUBTRACT, true, false, false)] },
     Shortcut { label: "Ukuran asli", keys: "Ctrl+0", cmd: Cmd::ZoomReset, chords: &[ch(VK_0, true, false, false), ch(VK_NUMPAD0, true, false, false)] },
+    Shortcut { label: "Pencarian cepat", keys: "Ctrl+Shift+P", cmd: Cmd::Switcher, chords: &[ch(VK_P, true, true, false)] },
 ];
 
 /// Label jumlah temuan di bilah pencarian.
@@ -599,6 +605,71 @@ fn load_or<T: serde::de::DeserializeOwned>(dir: &std::path::Path, name: &str, no
 }
 
 const MARKS_MAX: usize = 10_000;
+
+/// Satu baris di jendela pencarian cepat.
+#[derive(Clone)]
+pub struct SwitchRow {
+    /// 0 tab, 1 tab ditutup, 2 riwayat, 3 bookmark, 4 perintah.
+    pub kind: u8,
+    pub group: &'static str,
+    pub title: String,
+    pub sub: String,
+    pub glyph: &'static str,
+    pub act: SwitchAct,
+}
+
+#[derive(Clone)]
+pub enum SwitchAct {
+    Tab(u64),
+    Url(String),
+    Cmd(Cmd),
+}
+
+#[cfg(test)]
+fn switch_row(kind: u8, group: &'static str, title: &str, sub: &str) -> SwitchRow {
+    SwitchRow { kind, group, title: title.into(), sub: sub.into(), glyph: "", act: SwitchAct::Url(String::new()) }
+}
+
+/// Skor pencocokan huruf berurutan (tidak peka huruf besar); None bila tidak cocok.
+pub fn fuzzy(q: &str, text: &str) -> Option<i32> {
+    let q: Vec<char> = q.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut score, mut at) = (0i32, 0usize);
+    for c in q {
+        let pos = at + t.get(at..)?.iter().position(|x| *x == c)?;
+        score += 1;
+        if pos == at {
+            score += 3;
+        }
+        if pos == 0 || t[pos - 1] == ' ' {
+            score += 5;
+        }
+        at = pos + 1;
+    }
+    Some(score)
+}
+
+/// Urutan baris yang cocok dengan ketikan; `>` hanya perintah, `@` hanya tab.
+pub fn switch_filter(rows: &[SwitchRow], q: &str) -> Vec<usize> {
+    let (q, only) = if let Some(r) = q.strip_prefix('>') {
+        (r, Some(4u8))
+    } else if let Some(r) = q.strip_prefix('@') {
+        (r, Some(0u8))
+    } else {
+        (q, None)
+    };
+    let mut out: Vec<(i32, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| only.is_none_or(|k| r.kind == k))
+        .filter_map(|(i, r)| fuzzy(q, &r.title).or_else(|| fuzzy(q, &r.sub)).map(|s| (s, i)))
+        .collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    out.into_iter().map(|(_, i)| i).collect()
+}
 
 /// Buang bookmark kosong atau ganda, isi judul yang hilang, dan batasi jumlahnya.
 fn clean_marks(v: Vec<Bookmark>) -> Vec<Bookmark> {
@@ -1865,6 +1936,14 @@ impl App {
                 }
                 paint = false;
             }
+            Ev::SwitchTyped => {
+                self.switch_typed();
+                paint = false;
+            }
+            Ev::SwitchKey(k) => {
+                self.switch_key(k);
+                paint = false;
+            }
             Ev::BadgeEnd => {
                 self.badge = None;
                 unsafe {
@@ -2105,6 +2184,7 @@ impl App {
                 }
             }
             Cmd::Private => self.modals.push(Modal::Private),
+            Cmd::Switcher => self.modals.push(Modal::Switcher),
             Cmd::Find => {
                 if self.cur().page == Page::Web && self.cur().view.is_some() {
                     self.open_find();
@@ -2489,6 +2569,49 @@ impl App {
             v.reload();
         }
         self.save_settings();
+    }
+
+    fn switch_rows(&self) -> Vec<SwitchRow> {
+        let mut v: Vec<SwitchRow> = Vec::new();
+        for t in &self.tabs {
+            v.push(SwitchRow { kind: 0, group: "Tab", title: t.label().to_string(), sub: t.address().to_string(), glyph: "\u{E7C4}", act: SwitchAct::Tab(t.id) });
+        }
+        for (u, t) in self.closed.iter().rev().take(10) {
+            v.push(SwitchRow {
+                kind: 1,
+                group: "Tab ditutup",
+                title: if t.is_empty() { host_of(u).to_string() } else { t.clone() },
+                sub: u.clone(),
+                glyph: "\u{E8BB}",
+                act: SwitchAct::Url(u.clone()),
+            });
+        }
+        let mut seen = std::collections::HashSet::new();
+        for h in self.history.iter().rev() {
+            if seen.insert(h.url.clone()) && seen.len() <= 20 {
+                v.push(SwitchRow { kind: 2, group: "Riwayat", title: h.title.clone(), sub: h.url.clone(), glyph: "\u{E81C}", act: SwitchAct::Url(h.url.clone()) });
+            }
+        }
+        for m in self.marks.iter().take(50) {
+            v.push(SwitchRow { kind: 3, group: "Bookmark", title: m.title.clone(), sub: m.url.clone(), glyph: "\u{E734}", act: SwitchAct::Url(m.url.clone()) });
+        }
+        let mut cmds: Vec<(&'static str, Cmd)> = SHORTCUTS.iter().map(|s| (s.label, s.cmd)).collect();
+        for (l, c) in [
+            ("Pengaturan", Cmd::Settings),
+            ("Pemakaian memori", Cmd::Memory),
+            ("Ekstensi", Cmd::Extensions),
+            ("Unduhan", Cmd::Downloads),
+            ("Riwayat", Cmd::History),
+            ("Bookmark", Cmd::Bookmarks),
+        ] {
+            if !cmds.iter().any(|(_, x)| *x == c) {
+                cmds.push((l, c));
+            }
+        }
+        for (l, c) in cmds {
+            v.push(SwitchRow { kind: 4, group: "Perintah", title: tr(l).to_string(), sub: String::new(), glyph: "\u{E756}", act: SwitchAct::Cmd(c) });
+        }
+        v
     }
 
     // ---- tata letak ----
@@ -2983,6 +3106,26 @@ mod tests {
         assert_eq!(z.get("ok.com"), None);
         assert_eq!(z.get("e.com"), None);
         assert_eq!(z.len(), 1);
+    }
+
+    #[test]
+    fn penyaring_cepat() {
+        assert_eq!(fuzzy("", "apa saja"), Some(0));
+        assert!(fuzzy("set", "Settings").unwrap() > fuzzy("set", "Bookmarks settings").unwrap());
+        assert_eq!(fuzzy("zzz", "abc"), None);
+        assert!(fuzzy("YTB", "youtube").is_some());
+        let rows = vec![
+            switch_row(0, "Tab", "YouTube", "youtube.com"),
+            switch_row(0, "Tab", "GitHub", "github.com"),
+            switch_row(4, "Perintah", "Pengaturan", "Ctrl+,"),
+            switch_row(2, "Riwayat", "Rust", "rust-lang.org"),
+        ];
+        assert_eq!(switch_filter(&rows, "").len(), 4);
+        assert_eq!(switch_filter(&rows, ">pen"), vec![2]);
+        assert_eq!(switch_filter(&rows, "@git"), vec![1]);
+        assert_eq!(switch_filter(&rows, "git").first(), Some(&1));
+        assert!(switch_filter(&rows, ">git").is_empty());
+        assert!(switch_filter(&rows, "qqq").is_empty());
     }
 
     #[test]

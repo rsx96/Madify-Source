@@ -549,6 +549,11 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_CAPTURECHANGED => dispatch(Ev::PopKey(VK_ESCAPE.0)),
         WM_KEYDOWN => dispatch(Ev::PopKey(wp.0 as u16)),
+        WM_COMMAND if lp.0 != 0 => {
+            if (wp.0 >> 16) as u32 == EN_CHANGE {
+                dispatch(Ev::SwitchTyped);
+            }
+        }
         WM_ACTIVATE if wp.0 & 0xffff == 0 => dispatch(Ev::PopBlur),
         WM_CLOSE => dispatch(Ev::PopKey(VK_ESCAPE.0)),
         _ => return DefWindowProcW(hwnd, msg, wp, lp),
