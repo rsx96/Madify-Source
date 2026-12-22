@@ -394,3 +394,5 @@ Simpan bookmark sebagai berkas HTML|Save bookmarks as an HTML file|Guardar marca
 Ekspor|Export|Exportar|导出
 Bookmark diekspor.|Bookmarks exported.|Marcadores exportados.|书签已导出。
 Ekspor gagal.|Export failed.|La exportación falló.|导出失败。
+Mode rekam layar|Screen recording mode|Modo de grabación de pantalla|录屏模式
+Matikan akselerasi GPU supaya jendela terlihat di OBS. Berlaku setelah Madify dibuka ulang|Turns off GPU acceleration so OBS can see the window. Applies after Madify restarts|Desactiva la aceleración por GPU para que OBS vea la ventana. Se aplica al reiniciar Madify|关闭 GPU 加速，让 OBS 能看到窗口。重启 Madify 后生效

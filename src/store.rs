@@ -48,6 +48,8 @@ pub struct Settings {
     pub side_tabs: bool,
     /// Host yang shields-nya dimatikan pengguna.
     pub shields_off: Vec<String>,
+    /// Matikan akselerasi GPU supaya jendela bisa ditangkap OBS.
+    pub no_gpu: bool,
 }
 
 impl Default for Settings {
@@ -72,6 +74,7 @@ impl Default for Settings {
             welcomed: false,
             side_tabs: false,
             shields_off: Vec::new(),
+            no_gpu: false,
         }
     }
 }

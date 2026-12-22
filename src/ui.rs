@@ -1132,6 +1132,15 @@ impl App {
                 let sel = DISCARDS.iter().position(|v| *v == self.set.discard_min).unwrap_or(0);
                 self.segments(&c, right, y + rh / 2, &labels, sel, DISCARD);
                 y += rh + gap;
+                self.toggle_row(
+                    &c,
+                    row(y),
+                    "\u{E714}",
+                    "Mode rekam layar",
+                    "Matikan akselerasi GPU supaya jendela terlihat di OBS. Berlaku setelah Madify dibuka ulang",
+                    6,
+                );
+                y += rh + gap;
             }
             3 => {
                 let n = engine::BLOCK_COUNT.get();
@@ -1610,6 +1619,10 @@ impl App {
                 2 => self.set.restore = !self.set.restore,
                 3 => self.set.live_wall = !self.set.live_wall,
                 5 => self.set.side_tabs = !self.set.side_tabs,
+                6 => {
+                    self.set.no_gpu = !self.set.no_gpu;
+                    engine::SOFT_GPU.set(self.set.no_gpu);
+                }
                 _ => self.set.updates = !self.set.updates,
             },
             _ => match i {

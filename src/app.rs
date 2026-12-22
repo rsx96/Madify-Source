@@ -516,7 +516,7 @@ pub struct App {
     pop_closed: Option<(u8, Instant)>,
     anim: HashMap<Hit, f32>,
     /// Posisi sakelar 0..1: blokir iklan, bar bookmark, pulihkan tab, Kawah Hidup.
-    tog: [f32; 6],
+    tog: [f32; 7],
     side_scroll: i32,
     /// Lebar tombol "Pasang di Madify" di kotak alamat.
     offer_w: i32,
@@ -886,12 +886,13 @@ impl App {
         set.accent = set.accent.min(ui::THEMES.len() - 1);
         set.mode = set.mode.min(2);
         engine::ADBLOCK.set(set.adblock);
+        engine::SOFT_GPU.set(set.no_gpu);
         let marks = load_or(&dir, "bookmark.json", &mut notes).map(clean_marks).filter(|m| !m.is_empty()).unwrap_or_else(|| {
             [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
                 .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
                 .to_vec()
         });
-        let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
+        let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs, set.no_gpu].map(|b| b as u8 as f32);
         let zoom: HashMap<String, f64> = if private {
             HashMap::new()
         } else {
