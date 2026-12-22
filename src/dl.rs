@@ -5,7 +5,12 @@ use super::*;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation;
 
 #[derive(Clone, Copy, PartialEq)]
-enum State { Run, Paused, Done, Stopped }
+enum State {
+    Run,
+    Paused,
+    Done,
+    Stopped,
+}
 
 pub struct Dl {
     op: Option<ICoreWebView2DownloadOperation>,
@@ -25,7 +30,11 @@ pub struct Dl {
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Saved { path: PathBuf, host: String, size: i64 }
+struct Saved {
+    path: PathBuf,
+    host: String,
+    size: i64,
+}
 
 /// Byte per detik dari jejak (waktu, byte). Saat data berhenti datang, angkanya ikut turun.
 fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
@@ -35,7 +44,11 @@ fn rate(m: &VecDeque<(Instant, i64)>, now: Instant) -> f64 {
         return 0.0;
     }
     let secs = b.0.duration_since(a.0).as_secs_f64() + (quiet - 1.0).max(0.0);
-    if secs < 0.2 { 0.0 } else { (b.1 - a.1) as f64 / secs }
+    if secs < 0.2 {
+        0.0
+    } else {
+        (b.1 - a.1) as f64 / secs
+    }
 }
 
 pub fn size(b: f64) -> String {
@@ -44,7 +57,11 @@ pub fn size(b: f64) -> String {
         b if b >= 1e6 => (b / 1048576.0, "MB"),
         b => (b / 1024.0, "KB"),
     };
-    if u == "KB" || v >= 100.0 { format!("{v:.0} {u}") } else { format!("{v:.1} {u}") }
+    if u == "KB" || v >= 100.0 {
+        format!("{v:.0} {u}")
+    } else {
+        format!("{v:.1} {u}")
+    }
 }
 
 fn left(secs: f64) -> String {
@@ -61,7 +78,13 @@ impl Dl {
         self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     }
     fn part(&self) -> f32 {
-        if self.state == State::Done { 1.0 } else if self.total > 0 { (self.got as f32 / self.total as f32).clamp(0.0, 1.0) } else { 0.0 }
+        if self.state == State::Done {
+            1.0
+        } else if self.total > 0 {
+            (self.got as f32 / self.total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
     fn poll(&mut self) {
         let Some(op) = &self.op else { return };
@@ -121,15 +144,25 @@ impl App {
         }
         for d in load::<Vec<Saved>>(&self.dir, "unduhan.json").unwrap_or_default() {
             self.dls.push(Dl {
-                op: None, keep: true, path: d.path, host: d.host, got: d.size, total: d.size, state: State::Done, why: "",
-                marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+                op: None,
+                keep: true,
+                path: d.path,
+                host: d.host,
+                got: d.size,
+                total: d.size,
+                state: State::Done,
+                why: "",
+                marks: VecDeque::new(),
+                speed: 0.0,
+                active: Duration::ZERO,
+                last: Instant::now(),
             });
         }
     }
 
     fn save_dls(&mut self) {
-        let v: Vec<Saved> = self.dls.iter().filter(|d| d.keep && d.state == State::Done)
-            .map(|d| Saved { path: d.path.clone(), host: d.host.clone(), size: d.got }).collect();
+        let v: Vec<Saved> =
+            self.dls.iter().filter(|d| d.keep && d.state == State::Done).map(|d| Saved { path: d.path.clone(), host: d.host.clone(), size: d.got }).collect();
         let v = &v[v.len().saturating_sub(100)..];
         if !self.private {
             Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "unduhan.json", v);
@@ -140,8 +173,18 @@ impl App {
         let i = self.index(tab);
         let keep = !self.private && i.is_none_or(|i| self.tabs[i].burn.is_none());
         let mut d = Dl {
-            host: host_of(&engine::dl_url(&op)).into(), op: Some(op), keep, path: PathBuf::new(), got: 0, total: 0, state: State::Run,
-            why: "", marks: VecDeque::new(), speed: 0.0, active: Duration::ZERO, last: Instant::now(),
+            host: host_of(&engine::dl_url(&op)).into(),
+            op: Some(op),
+            keep,
+            path: PathBuf::new(),
+            got: 0,
+            total: 0,
+            state: State::Run,
+            why: "",
+            marks: VecDeque::new(),
+            speed: 0.0,
+            active: Duration::ZERO,
+            last: Instant::now(),
         };
         d.poll();
         self.dls.push(d);
@@ -174,7 +217,13 @@ impl App {
                 windows::Win32::UI::Shell::ShellExecuteW(Some(self.hwnd), w!("open"), &HSTRING::from(d.path.as_path()), None, None, SW_SHOWNORMAL);
             },
             (1, Some(op)) => {
-                let _ = unsafe { if d.state == State::Run { op.Pause() } else { op.Resume() } };
+                let _ = unsafe {
+                    if d.state == State::Run {
+                        op.Pause()
+                    } else {
+                        op.Resume()
+                    }
+                };
                 d.marks.clear();
             }
             (2, Some(op)) => {
@@ -202,7 +251,11 @@ impl App {
     /// Lebar pil unduhan di toolbar; 0 bila tidak ada unduhan pada sesi ini.
     pub(super) fn dl_pill_w(&self, w: i32) -> i32 {
         let show = self.dls.iter().any(|d| d.op.is_some() || d.active > Duration::ZERO);
-        if show && w > self.s(700) { self.s(150) } else { 0 }
+        if show && w > self.s(700) {
+            self.s(150)
+        } else {
+            0
+        }
     }
 
     pub(super) fn paint_dl_pill(&mut self, c: &Canvas, r: RECT) {
@@ -220,7 +273,12 @@ impl App {
         c.text("\u{E896}", &d, &self.fonts.tiny, self.ac(), CENTER);
         let text = if run.is_empty() {
             let d = self.dls.iter().rev().find(|d| d.op.is_some() || d.active > Duration::ZERO);
-            tr(match d.map(|d| d.state) { Some(State::Paused) => "Dijeda", Some(State::Stopped) => "Unduhan", _ => "Selesai" }).to_string()
+            tr(match d.map(|d| d.state) {
+                Some(State::Paused) => "Dijeda",
+                Some(State::Stopped) => "Unduhan",
+                _ => "Selesai",
+            })
+            .to_string()
         } else {
             format!("{:.0}%  ·  {}/s", part * 100.0, size(run.iter().map(|d| d.speed).sum()))
         };
@@ -243,11 +301,7 @@ impl App {
         self.scroll_max = (s(150) + n as i32 * rh - (area.bottom - area.top)).max(0);
         let y0 = area.top + s(20) - self.scroll;
         let run = self.dls.iter().filter(|d| d.state == State::Run).count();
-        let sub = if run > 0 {
-            trf("{} berjalan  ·  {}/dtk", &[&run, &size(self.dls.iter().map(|d| d.speed).sum())])
-        } else {
-            trf("{} berkas", &[&n])
-        };
+        let sub = if run > 0 { trf("{} berjalan  ·  {}/dtk", &[&run, &size(self.dls.iter().map(|d| d.speed).sum())]) } else { trf("{} berkas", &[&n]) };
         self.hero(&c, rect(x, y0, w, s(104)), tr("Unduhan"), &sub, "\u{E896}");
         let y1 = y0 + s(120);
         if n == 0 {
@@ -314,7 +368,13 @@ impl App {
                     c.round2(&RECT { right: bar.left + fill.max(s(5)), ..bar }, s(2), ga, gb);
                 }
                 let pct = format!("{:.1}%", part * 100.0);
-                c.text(&pct, &RECT { left: r.right - s(90), top: r.top + s(53), right: r.right - s(18), bottom: r.top + s(72) }, &self.fonts.semi, k.text, RIGHT);
+                c.text(
+                    &pct,
+                    &RECT { left: r.right - s(90), top: r.top + s(53), right: r.right - s(18), bottom: r.top + s(72) },
+                    &self.fonts.semi,
+                    k.text,
+                    RIGHT,
+                );
             }
         }
     }

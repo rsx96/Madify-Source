@@ -37,15 +37,35 @@ const SOFT: u32 = 0xd9cfe2;
 const LEVELS: usize = 9;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Hit { Close, Lang(usize), Opt(usize), Go, Cancel, Open }
+enum Hit {
+    Close,
+    Lang(usize),
+    Opt(usize),
+    Go,
+    Cancel,
+    Open,
+}
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode { Install, Update, Remove }
+enum Mode {
+    Install,
+    Update,
+    Remove,
+}
 
 #[derive(PartialEq)]
-enum Page { Ready, Working, Done, Failed(String) }
+enum Page {
+    Ready,
+    Working,
+    Done,
+    Failed(String),
+}
 
-enum Note { Step(f32), End(Result<PathBuf, String>), Sky(usize, Vec<u32>) }
+enum Note {
+    Step(f32),
+    End(Result<PathBuf, String>),
+    Sky(usize, Vec<u32>),
+}
 
 struct Setup {
     hwnd: HWND,
@@ -186,7 +206,12 @@ impl Setup {
         let g = if self.hover == Some(hit) { self.glow } else { 0.0 };
         let half = (r.bottom - r.top) / 2;
         if main {
-            c.round2(&grow(&r, self.s(6)), half + self.s(6), ((0x26 as f32 + g * 60.0) as u32) << 24 | RED & WHITE, ((0x26 as f32 + g * 60.0) as u32) << 24 | GOLD & WHITE);
+            c.round2(
+                &grow(&r, self.s(6)),
+                half + self.s(6),
+                ((0x26 as f32 + g * 60.0) as u32) << 24 | RED & WHITE,
+                ((0x26 as f32 + g * 60.0) as u32) << 24 | GOLD & WHITE,
+            );
             c.round2(&grow(&r, (g * self.s(2) as f32) as i32), half + self.s(2), RED, GOLD);
         } else {
             c.round(&r, half, 0x70ff_ffff);
@@ -487,7 +512,13 @@ fn run_silent(mode: Mode, target: Option<PathBuf>) -> i32 {
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let has = |n: &str| args.iter().position(|a| a == n);
-    let mode = if has("--uninstall").is_some() { Mode::Remove } else if has("--update").is_some() { Mode::Update } else { Mode::Install };
+    let mode = if has("--uninstall").is_some() {
+        Mode::Remove
+    } else if has("--update").is_some() {
+        Mode::Update
+    } else {
+        Mode::Install
+    };
     let silent = args.iter().any(|a| a.eq_ignore_ascii_case("--silent") || a.eq_ignore_ascii_case("/S"));
     if silent {
         std::process::exit(run_silent(mode, has("--update").and_then(|i| args.get(i + 1)).map(PathBuf::from)));
@@ -523,9 +554,21 @@ fn main() {
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
         let title = HSTRING::from(tr(if mode == Mode::Remove { "Copot Madify" } else { "Pasang Madify" }));
         let Ok(hwnd) = CreateWindowExW(
-            WS_EX_APPWINDOW, class, &title, WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
-            (sw - w) / 2, (sh - h) / 2, w, h, None, None, Some(inst), None,
-        ) else { return };
+            WS_EX_APPWINDOW,
+            class,
+            &title,
+            WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU,
+            (sw - w) / 2,
+            (sh - h) / 2,
+            w,
+            h,
+            None,
+            None,
+            Some(inst),
+            None,
+        ) else {
+            return;
+        };
         let round = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
         let (tx, rx) = channel();
@@ -549,11 +592,31 @@ fn main() {
         let shortcuts = mode == Mode::Install && old.is_none();
         let f = |px: i32, weight: i32, icon: bool| Font::new(px * dpi / 96, weight, icon);
         S.set(Some(Setup {
-            hwnd, dpi, mode, page: Page::Ready, target, lang,
+            hwnd,
+            dpi,
+            mode,
+            page: Page::Ready,
+            target,
+            lang,
             opts: [shortcuts; 2],
-            born: Instant::now(), since: Instant::now(), goal: 0.0, shown: 0.0, end: None, exe, old, rx, tx,
-            sky: (0..LEVELS).map(|_| None).collect(), hits: vec![], hover: None, glow: 0.0,
-            big: f(32, 300, false), head: f(18, 400, false), bold: f(14, 400, false), ui: f(13, 400, false), icon: f(11, 400, true),
+            born: Instant::now(),
+            since: Instant::now(),
+            goal: 0.0,
+            shown: 0.0,
+            end: None,
+            exe,
+            old,
+            rx,
+            tx,
+            sky: (0..LEVELS).map(|_| None).collect(),
+            hits: vec![],
+            hover: None,
+            glow: 0.0,
+            big: f(32, 300, false),
+            head: f(18, 400, false),
+            bold: f(14, 400, false),
+            ui: f(13, 400, false),
+            icon: f(11, 400, true),
         }));
         if mode == Mode::Update {
             with(|s| s.start());

@@ -355,3 +355,42 @@ Lipat grup|Collapse group|Contraer grupo|折叠分组
 Buka grup|Expand group|Expandir grupo|展开分组
 Keluarkan dari grup|Remove from group|Quitar del grupo|移出分组
 Nama grup|Group name|Nombre del grupo|分组名称
+Urungkan|Undo|Deshacer|撤销
+Potong|Cut|Cortar|剪切
+Salin|Copy|Copiar|复制
+Tempel|Paste|Pegar|粘贴
+Pilih semua|Select all|Seleccionar todo|全选
+Tab sebelumnya|Previous tab|Pestaña anterior|上一个标签页
+Bar bookmark|Bookmarks bar|Barra de marcadores|书签栏
+Maju|Forward|Adelante|前进
+Alat pengembang|Developer tools|Herramientas de desarrollo|开发者工具
+Cari di halaman|Find in page|Buscar en la página|在页面中查找
+Cari berikutnya|Find next|Buscar siguiente|查找下一个
+Cari sebelumnya|Find previous|Buscar anterior|查找上一个
+Tidak ada hasil|No results|Sin resultados|没有结果
+Ditemukan|Found|Encontrado|已找到
+Perlu WebView2 yang lebih baru|Needs a newer WebView2|Requiere un WebView2 más reciente|需要更新的 WebView2
+Perbesar|Zoom in|Acercar|放大
+Perkecil|Zoom out|Alejar|缩小
+Ukuran asli|Actual size|Tamaño real|实际大小
+{} dipulihkan dari salinan terakhir.|{} was restored from the last copy.|Se restauró {} desde la última copia.|已从上一份副本恢复 {}。
+{} rusak dan direset. Salinannya disimpan.|{} was damaged and reset. A copy was kept.|{} estaba dañado y se reinició. Se guardó una copia.|{} 已损坏并重置，副本已保留。
+{} tidak bisa dibaca.|{} could not be read.|No se pudo leer {}.|无法读取 {}。
+Shields|Shields|Protección|防护
+Shields mati untuk situs ini|Shields are off for this site|La protección está desactivada en este sitio|此站点的防护已关闭
+Situs yang dibebaskan|Exempted sites|Sitios exceptuados|已豁免的网站
+Hidupkan|Turn on|Activar|开启
+Tab Bara tidak menyimpan pengaturan shields.|Ember tabs do not keep shield settings.|Las pestañas Brasa no guardan la configuración de protección.|余烬标签页不会保存防护设置。
+Cookie dan data situs|Cookies and site data|Cookies y datos de sitios|Cookie 和网站数据
+Cache|Cache|Caché|缓存
+Sebagian data situs gagal dihapus.|Some site data could not be cleared.|No se pudieron borrar todos los datos de sitios.|部分网站数据未能清除。
+Pencarian cepat|Quick switcher|Búsqueda rápida|快速切换
+Tab ditutup|Closed tabs|Pestañas cerradas|已关闭的标签页
+Perintah|Commands|Comandos|命令
+Tab|Tab|Pestaña|标签页
+Ubah bookmark|Edit bookmark|Editar marcador|编辑书签
+Ekspor bookmark|Export bookmarks|Exportar marcadores|导出书签
+Simpan bookmark sebagai berkas HTML|Save bookmarks as an HTML file|Guardar marcadores como archivo HTML|将书签保存为 HTML 文件
+Ekspor|Export|Exportar|导出
+Bookmark diekspor.|Bookmarks exported.|Marcadores exportados.|书签已导出。
+Ekspor gagal.|Export failed.|La exportación falló.|导出失败。

@@ -126,8 +126,13 @@ pub fn http_max(method: &str, url: &str, headers: &str, body: &[u8], max: usize)
         let c = H(WinHttpConnect(s.0, &HSTRING::from(host), port, 0));
         let flags = if tls { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let r = H(WinHttpOpenRequest(
-            c.0, &HSTRING::from(method), &HSTRING::from(if path.is_empty() { "/" } else { path }),
-            PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags,
+            c.0,
+            &HSTRING::from(method),
+            &HSTRING::from(if path.is_empty() { "/" } else { path }),
+            PCWSTR::null(),
+            PCWSTR::null(),
+            std::ptr::null(),
+            flags,
         ));
         if r.0.is_null() {
             return Err("koneksi".into());
@@ -138,8 +143,12 @@ pub fn http_max(method: &str, url: &str, headers: &str, body: &[u8], max: usize)
         WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(e)?;
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(
-            r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(),
-            Some(&mut code as *mut _ as *mut _), &mut n, std::ptr::null_mut(),
+            r.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some(&mut code as *mut _ as *mut _),
+            &mut n,
+            std::ptr::null_mut(),
         )
         .map_err(e)?;
         let mut out = Vec::new();
@@ -210,7 +219,10 @@ pub fn login(cfg: &Config, stop: &AtomicBool, open: impl FnOnce(&str)) -> Result
     let code = wait_code(&l, &state, stop)?;
     let form = format!(
         "client_id={}&client_secret={}&code={}&code_verifier={verifier}&grant_type=authorization_code&redirect_uri={}",
-        enc(&cfg.id), enc(&cfg.secret), enc(&code), enc(&back),
+        enc(&cfg.id),
+        enc(&cfg.secret),
+        enc(&code),
+        enc(&back),
     );
     let raw = http("POST", &cfg.token, "Content-Type: application/x-www-form-urlencoded", form.as_bytes())?;
     let v: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
@@ -273,9 +285,8 @@ mod tests {
             }
             seen
         });
-        let cfg = Config {
-            id: "id-uji".into(), secret: "s".into(), auth: "http://x/auth".into(), token: format!("{base}/token"), user: format!("{base}/user"),
-        };
+        let cfg =
+            Config { id: "id-uji".into(), secret: "s".into(), auth: "http://x/auth".into(), token: format!("{base}/token"), user: format!("{base}/user") };
         let r = login(&cfg, &AtomicBool::new(false), |url| {
             let q = url.split_once('?').unwrap().1.to_string();
             std::thread::spawn(move || {

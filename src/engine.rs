@@ -3,14 +3,15 @@
 use crate::app::{key_to_cmd, post, Ev, ExtEv};
 use crate::gfx::Image;
 use crate::store::{is_blocked, BLOCKED};
-use std::cell::Cell;
-use std::path::PathBuf;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
-use windows::Win32::System::Com::IStream;
+use std::path::PathBuf;
+use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_POINTER, HWND, RECT};
+use windows::Win32::System::Com::IStream;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Threading::*;
 
@@ -81,8 +82,7 @@ fn write_dns(root: &Path, url: &str) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(40));
     }
     // Baca ulang: mesin yang baru berhenti bisa saja menulis keadaan terakhirnya.
-    let mut v: serde_json::Value =
-        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let mut v: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
     let Some(o) = v.as_object_mut() else { return false };
     o.insert("dns_over_https".into(), want);
     let tmp = root.join("Local State.madify");
@@ -104,7 +104,9 @@ pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => {
+            Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya"))
+        }
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
         | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
@@ -123,7 +125,8 @@ pub fn create_env(dir: &Path, dns: &str) -> Res<()> {
     unsafe {
         // Cache disk dibatasi 100 MB; tab dari situs yang sama berbagi satu proses.
         let mut args = "--disk-cache-size=104857600 --process-per-site \
-                        --disable-features=msWebOOUI,msPdfOOUI".to_string();
+                        --disable-features=msWebOOUI,msPdfOOUI"
+            .to_string();
         if let Ok(extra) = std::env::var("MADIFY_ARGS") {
             args = extra; // untuk membandingkan setelan mesin
         }
@@ -160,6 +163,13 @@ pub fn create_view(env: &Env, hwnd: HWND, id: u64, private: bool) -> Res<()> {
 pub struct View {
     ctl: ICoreWebView2Controller,
     web: ICoreWebView2,
+    /// API pencarian pasti (WebView2 baru); None di runtime lama, diganti skrip halaman.
+    find: Option<ICoreWebView2Find>,
+    find_opts: Option<ICoreWebView2FindOptions>,
+    /// Shields menyala untuk halaman ini, jumlah yang diblokir, dan id skrip pembersih kosmetik.
+    shield: Rc<Cell<bool>>,
+    blocked: Rc<Cell<u64>>,
+    shield_script: Rc<RefCell<String>>,
     pub suspended: bool,
 }
 
@@ -174,8 +184,21 @@ impl Drop for View {
 impl View {
     pub fn new(ctl: ICoreWebView2Controller, env: &Env, id: u64) -> Res<Self> {
         let web = unsafe { ctl.CoreWebView2()? };
-        let v = Self { ctl, web, suspended: false };
+        let find = web.cast::<ICoreWebView2_28>().ok().and_then(|w| unsafe { w.Find().ok() });
+        let find_opts = env.cast::<ICoreWebView2Environment15>().ok().and_then(|e| unsafe { e.CreateFindOptions().ok() });
+        let v = Self {
+            ctl,
+            web,
+            find,
+            find_opts,
+            shield: Rc::new(Cell::new(true)),
+            blocked: Rc::new(Cell::new(0)),
+            shield_script: Rc::new(RefCell::new(String::new())),
+            suspended: false,
+        };
         v.hook(env, id)?;
+        v.watch_find(id);
+        let _ = v.zoom_input();
         let _ = v.identity();
         v.scheme();
         v.paper(LOOK.get().1);
@@ -261,7 +284,10 @@ impl View {
                         return Ok(());
                     }
                     a.SetHandled(true)?;
-                    post(Ev::OpenTab(id, read(|p| a.Uri(p))));
+                    let uri = read(|p| a.Uri(p));
+                    if crate::store::safe_scheme(&uri) {
+                        post(Ev::OpenTab(id, uri));
+                    }
                     Ok(())
                 })),
                 t,
@@ -355,23 +381,18 @@ impl View {
                 }
             }
             let env = env.clone();
+            let shield = self.shield.clone();
+            let blocked = self.blocked.clone();
             web.add_WebResourceRequested(
                 &WebResourceRequestedEventHandler::create(Box::new(move |_, a| {
                     let Some(a) = a else { return Ok(()) };
                     let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                     a.ResourceContext(&mut ctx)?;
                     let req = a.Request()?;
-                    if ADBLOCK.get()
-                        && ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
-                        && is_blocked(&read(|p| req.Uri(p)))
-                    {
-                        let r = env.CreateWebResourceResponse(
-                            None,
-                            403,
-                            &HSTRING::from("Blocked"),
-                            &HSTRING::new(),
-                        )?;
+                    if ADBLOCK.get() && shield.get() && ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && is_blocked(&read(|p| req.Uri(p))) {
+                        let r = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
                         a.SetResponse(&r)?;
+                        blocked.set(blocked.get() + 1);
                         BLOCK_COUNT.set(BLOCK_COUNT.get() + 1);
                     }
                     Ok(())
@@ -383,9 +404,7 @@ impl View {
                     let Some(a) = a else { return Ok(()) };
                     let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                     a.KeyEventKind(&mut kind)?;
-                    if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                        && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
-                    {
+                    if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
                         return Ok(());
                     }
                     let mut vk = 0;
@@ -408,6 +427,9 @@ impl View {
         unsafe {
             let set: ICoreWebView2Settings2 = self.web.Settings()?.cast()?;
             set.SetIsBuiltInErrorPageEnabled(false)?; // diganti halaman galat Madify
+            if let Ok(s3) = set.cast::<ICoreWebView2Settings3>() {
+                let _ = s3.SetIsZoomControlEnabled(false); // zoom lewat pintasan Madify, bukan menu mesin
+            }
             let ua = read(|p| set.UserAgent(p));
             let ua: Vec<&str> = ua.split(' ').filter(|w| !w.starts_with("Edg")).collect();
             let ua = ua.join(" ");
@@ -431,10 +453,7 @@ impl View {
             let d3 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
             self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(STOREFIX), &d3)?;
             // Pembersih iklan untuk YouTube dan Spotify, bagian dari pemblokir iklan.
-            if ADBLOCK.get() {
-                let d2 = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-                self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN), &d2)?;
-            }
+            // Dipasang lewat `set_allow` supaya daftar situs yang dibebaskan ikut terbaca.
             let meta = serde_json::json!({
                 "userAgent": ua,
                 "userAgentMetadata": {
@@ -529,17 +548,120 @@ impl View {
             let _ = unsafe { w.OpenDefaultDownloadDialog() };
         }
     }
-    pub fn clear_data(&self) {
-        unsafe {
-            if let Ok(p) = self.web.cast::<ICoreWebView2_13>().and_then(|w| w.Profile()).and_then(|p| p.cast::<ICoreWebView2Profile2>()) {
-                let _ = p.ClearBrowsingDataAll(&ClearBrowsingDataCompletedHandler::create(Box::new(|_| Ok(()))));
+    pub fn clear_data(&self, cookies: bool, cache: bool) {
+        let mut kinds = 0i32;
+        if cookies {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0;
+        }
+        if cache {
+            kinds |= COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_CACHE_STORAGE.0;
+        }
+        if kinds == 0 {
+            return;
+        }
+        let done = ClearBrowsingDataCompletedHandler::create(Box::new(|hr| {
+            post(Ev::Cleared(hr.is_ok()));
+            Ok(())
+        }));
+        match self.web.cast::<ICoreWebView2_13>().and_then(|w| unsafe { w.Profile() }).and_then(|p| p.cast::<ICoreWebView2Profile2>()) {
+            Ok(p) => {
+                let _ = unsafe { p.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS(kinds), &done) };
             }
+            Err(_) => post(Ev::Cleared(false)),
         }
     }
     pub fn print(&self) {
         if let Ok(w) = self.web.cast::<ICoreWebView2_16>() {
             let _ = unsafe { w.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) };
         }
+    }
+    pub fn open_devtools(&self) {
+        let _ = unsafe { self.web.OpenDevToolsWindow() };
+    }
+    /// Kabar jumlah dan indeks temuan dari API pencarian pasti, sekali pasang per halaman.
+    fn watch_find(&self, id: u64) {
+        let Some(f) = &self.find else { return };
+        let mut t = 0i64;
+        unsafe {
+            let _ = f.add_MatchCountChanged(
+                &FindMatchCountChangedEventHandler::create(Box::new(move |f, _| {
+                    if let Some(f) = f {
+                        let (mut n, mut i) = (0i32, 0i32);
+                        let _ = f.MatchCount(&mut n);
+                        let _ = f.ActiveMatchIndex(&mut i);
+                        post(Ev::Find(id, n, i, true));
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            );
+            let mut t = 0i64;
+            let _ = f.add_ActiveMatchIndexChanged(
+                &FindActiveMatchIndexChangedEventHandler::create(Box::new(move |f, _| {
+                    if let Some(f) = f {
+                        let (mut n, mut i) = (0i32, 0i32);
+                        let _ = f.MatchCount(&mut n);
+                        let _ = f.ActiveMatchIndex(&mut i);
+                        post(Ev::Find(id, n, i, true));
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            );
+        }
+    }
+    /// Mulai mencari teks di halaman ini dan sorot semua temuannya.
+    pub fn find_start(&self, id: u64, term: &str) {
+        if let (Some(f), Some(o)) = (&self.find, &self.find_opts) {
+            unsafe {
+                if o.SetFindTerm(&HSTRING::from(term)).is_err() {
+                    return;
+                }
+                let _ = o.SetIsCaseSensitive(false);
+                let _ = o.SetShouldHighlightAllMatches(true);
+                let done = FindStartCompletedHandler::create(Box::new(move |hr| {
+                    if hr.is_err() {
+                        post(Ev::Find(id, -1, -1, true));
+                    }
+                    Ok(())
+                }));
+                let _ = f.Start(o, &done);
+            }
+        } else {
+            self.find_js(id, term, false);
+        }
+    }
+    /// Lompat ke temuan berikutnya atau sebelumnya.
+    pub fn find_next(&self, id: u64, term: &str, back: bool) {
+        match &self.find {
+            Some(f) => {
+                let _ = unsafe {
+                    if back {
+                        f.FindPrevious()
+                    } else {
+                        f.FindNext()
+                    }
+                };
+            }
+            None => self.find_js(id, term, back),
+        }
+    }
+    pub fn find_stop(&self) {
+        if let Some(f) = &self.find {
+            let _ = unsafe { f.Stop() };
+        }
+    }
+    /// Cadangan untuk runtime lama: `window.find` hanya memberi tahu ada atau tidak.
+    fn find_js(&self, id: u64, term: &str, back: bool) {
+        let term = serde_json::to_string(term).unwrap_or_else(|_| "\"\"".into());
+        let ask = serde_json::json!({ "expression": format!("window.find({term}, false, {back}, true)"), "returnByValue": true });
+        let done = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, r| {
+            let v: serde_json::Value = serde_json::from_str(&r).unwrap_or_default();
+            let found = v["result"]["value"].as_bool().unwrap_or(false);
+            post(Ev::Find(id, found as i32, 0, false));
+            Ok(())
+        }));
+        let _ = unsafe { self.web.CallDevToolsProtocolMethod(windows::core::w!("Runtime.evaluate"), &HSTRING::from(ask.to_string()), &done) };
     }
     /// Samakan ekstensi yang dimuat mesin dengan daftar (id, folder, nyala, dihapus).
     /// Ekstensi yang tidak ada di daftar tidak disentuh: itu bawaan mesin.
@@ -634,15 +756,68 @@ impl View {
         let _ = unsafe { self.ctl.ZoomFactor(&mut z) };
         z
     }
-    pub fn zoom(&self, step: f64) {
+    pub fn set_zoom(&self, z: f64) {
+        let _ = unsafe { self.ctl.SetZoomFactor(z.clamp(0.3, 4.0)) };
+    }
+    /// Nyalakan atau matikan pemblokir untuk halaman ini saja.
+    pub fn set_shields(&self, on: bool) {
+        self.shield.set(on);
+    }
+    pub fn blocked(&self) -> u64 {
+        self.blocked.get()
+    }
+    pub fn reset_blocked(&self) {
+        self.blocked.set(0);
+    }
+    /// Pasang ulang skrip pembersih kosmetik dengan daftar situs yang dibebaskan.
+    /// Dipanggil sebelum halaman dimuat, jadi dokumen berikutnya langsung memakai daftar baru.
+    pub fn set_allow(&self, off: &[String]) {
         unsafe {
-            let mut z = 1.0;
-            let _ = self.ctl.ZoomFactor(&mut z);
-            let z = if step == 0.0 { 1.0 } else { (z + step).clamp(0.3, 4.0) };
-            let _ = self.ctl.SetZoomFactor(z);
+            let old = self.shield_script.replace(String::new());
+            if !old.is_empty() {
+                let _ = self.web.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(old));
+            }
+            if !ADBLOCK.get() {
+                return;
+            }
+            let list = serde_json::to_string(off).unwrap_or_else(|_| "[]".into());
+            let held = self.shield_script.clone();
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
+                *held.borrow_mut() = id;
+                Ok(())
+            }));
+            let _ = self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(ADCLEAN.replace("__OFF__", &list)), &done);
         }
     }
+    /// Ctrl+roda tetikus di halaman dikirim balik lewat pesan jendela, bukan diperbesar oleh mesin.
+    fn zoom_input(&self) -> Res<()> {
+        unsafe {
+            let done = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+            self.web.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(WHEEL_ZOOM_JS), &done)?;
+            let mut t = 0i64;
+            self.web.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, a| {
+                    if let Some(a) = a {
+                        let mut p = PWSTR::null();
+                        if a.TryGetWebMessageAsString(&mut p).is_ok() {
+                            match take_pwstr(p).as_str() {
+                                "madify:zoom-in" => post(Ev::ZoomWheel(1)),
+                                "madify:zoom-out" => post(Ev::ZoomWheel(-1)),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut t,
+            )?;
+        }
+        Ok(())
+    }
 }
+
+/// Ctrl+roda tetikus: cegah halaman ikut membesar, kirim permintaan zoom ke Madify.
+const WHEEL_ZOOM_JS: &str = r#"(()=>{try{addEventListener('wheel',e=>{if(e.ctrlKey){e.preventDefault();window.chrome.webview.postMessage(e.deltaY<0?'madify:zoom-in':'madify:zoom-out')}},{passive:false})}catch(_){}})()"#;
 
 /// Video yang sedang diputar didahulukan, lalu yang paling besar. Bingkai dari situs lain tidak terjangkau.
 const READER_JS: &str = r#"(()=>{try{const ID='__madify_reader__';
@@ -685,7 +860,8 @@ try{await v.requestPictureInPicture();return 'on'}catch(e){return String(e)}})()
 /// pemutar membacanya, lalu lewati sisa iklan yang sempat muncul. Iklan audio Spotify tidak bisa
 /// dihapus dari sini karena bercampur dengan lagu di saluran yang sama; slot iklannya disembunyikan.
 const ADCLEAN: &str = r#"(()=>{try{
-var h=location.hostname,yt=/(^|\.)youtube(-nocookie)?\.com$/.test(h),sp=/(^|\.)spotify\.com$/.test(h);
+var h=location.hostname.replace(/^www\./,""),yt=/(^|\.)youtube(-nocookie)?\.com$/.test(h),sp=/(^|\.)spotify\.com$/.test(h);
+if(__OFF__.includes(h))return;
 if(yt){
  var scrub=function(o){if(!o||typeof o!=="object")return o;delete o.adPlacements;delete o.adSlots;delete o.playerAds;delete o.adBreakHeartbeatParams;if(o.playerResponse)scrub(o.playerResponse);return o;};
  var has=function(r){return r&&typeof r==="object"&&(r.adPlacements||r.adSlots||r.playerAds||r.playerResponse);};
@@ -837,10 +1013,7 @@ fn private_bytes(pid: u32) -> Option<u64> {
 /// Nama proses dan memori privatnya (angka yang sama dengan kolom Memory di Task Manager).
 pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
     let mut out = vec![("Aplikasi Madify (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
-    let Some(list) = env
-        .and_then(|e| e.cast::<ICoreWebView2Environment8>().ok())
-        .and_then(|e| unsafe { e.GetProcessInfos().ok() })
-    else {
+    let Some(list) = env.and_then(|e| e.cast::<ICoreWebView2Environment8>().ok()).and_then(|e| unsafe { e.GetProcessInfos().ok() }) else {
         return out;
     };
     let mut n = 0;

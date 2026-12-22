@@ -7,9 +7,9 @@ use crate::engine::{self, Env, View};
 use crate::gfx::*;
 use crate::google::Account;
 use crate::lang::{self, tr, trf};
-use crate::update;
 use crate::scene;
 use crate::store::{self, *};
+use crate::update;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows::Win32::UI::Controls::SetWindowTheme;
+use windows::Win32::UI::Controls::{SetWindowTheme, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -61,10 +61,42 @@ type Painted = (String, i32, i32, Vec<u32>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
-    NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
-    Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
-    ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader,
+    NewTab,
+    CloseTab,
+    Reopen,
+    NextTab,
+    PrevTab,
+    TabN(usize),
+    FocusUrl,
+    Reload,
+    Back,
+    Forward,
+    Home,
+    Star,
+    History,
+    Bookmarks,
+    Downloads,
+    Settings,
+    Memory,
+    Private,
+    ToggleBar,
+    Fullscreen,
+    Print,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Quit,
+    Burn,
+    Unfull,
+    Pip,
+    SideTabs,
+    Extensions,
+    Reader,
+    DevTools,
+    Find,
+    FindNext,
+    FindPrev,
+    Switcher,
 }
 
 pub enum ExtEv {
@@ -118,14 +150,18 @@ pub enum Ev {
     Wallpaper(String),
     PickedImage(PathBuf),
     ClearHistory,
-    ClearData,
+    /// Hapus data terpilih: riwayat, cookie dan data situs, cache.
+    ClearData(bool, bool, bool),
+    /// Hasil penghapusan data situs oleh mesin web.
+    Cleared(bool),
     Cmd(Cmd),
     Go(String),
     Size(bool),
     Moved,
     Dpi(u32),
     Focus,
-    Save,
+    /// Simpan saat Windows akan dimatikan atau pengguna keluar: tanpa dialog.
+    SaveQuit,
     Tick,
     SceneReady,
     MouseDown(i32, i32, u8),
@@ -152,7 +188,23 @@ pub enum Ev {
     PopMove(i32, i32),
     PopClick(i32, i32),
     PopKey(u16),
+    DlgKey(u16),
+    /// Hasil pencarian di halaman: tab, jumlah temuan, indeks aktif, dan apakah dari API pasti.
+    Find(u64, i32, i32, bool),
+    FindTyped,
+    FindKey(u16),
+    FindClick(i32, i32),
+    /// Ketikan di kotak pencarian cepat, tombol yang ditekan di sana, dan baris yang dipilih.
+    SwitchTyped,
+    SwitchKey(u16),
+    /// Roda tetikus dengan Ctrl di halaman: +1 memperbesar, -1 memperkecil.
+    ZoomWheel(i32),
+    /// Label zoom di layar sudah cukup lama tampil.
+    BadgeEnd,
     PopBlur,
+    /// Ketikan di kotak cari halaman riwayat/bookmark, dan Esc di sana.
+    ListTyped,
+    ListEsc,
     DlNew(u64, ICoreWebView2DownloadOperation),
     DlTick,
     LoginDone,
@@ -166,6 +218,10 @@ pub enum Ev {
     Pip(u64, bool, bool),
     /// Impor bookmark dari berkas browser lain.
     Import(PathBuf),
+    /// Simpan bookmark ke berkas HTML.
+    ExportMarks(PathBuf),
+    /// Ubah bookmark yang sudah ada.
+    EditMark(usize),
     Ext(ExtEv),
     ExtMsg,
 }
@@ -184,26 +240,72 @@ pub enum Modal {
     AskExt(String, crate::crx::Info),
     AskExtGone(String),
     Meter,
+    Shield,
     PickImage,
     Msg(String),
     ConfirmClose(u64),
     ConfirmQuit,
     ConfirmClearHistory,
-    ConfirmClearData,
+    /// Pilih data yang akan dihapus.
+    ClearData,
+    /// Palet pencarian cepat.
+    Switcher,
     Private,
     Destroy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Hit {
-    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
-    Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
-    Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
-    Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
+    Tab(u64),
+    TabClose(u64),
+    TabAudio(u64),
+    NewTab,
+    Back,
+    Forward,
+    Reload,
+    Home,
+    Star,
+    Menu,
+    Omni,
+    Mark(usize),
+    Wall,
+    Row(usize),
+    RowDel(usize),
+    ClearHistory,
+    AddMark,
+    ShieldAllow(usize),
+    ListClear,
+    Close,
+    Max,
+    Min,
+    Meter,
+    Burn,
+    Shield,
+    Nav(usize),
+    Set(u8, u8),
+    Group(u8),
+    Downloads,
+    PickDns,
+    Upgrade,
+    NoNews,
+    Dl(usize, u8),
+    Ext(usize, u8),
+    Intro(u8),
+    Login,
+    Logout,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensions }
+enum Page {
+    Web,
+    Home,
+    History,
+    Bookmarks,
+    Settings,
+    Memory,
+    Downloads,
+    Extensions,
+}
 
 impl Page {
     const INTERNAL: [(Page, &'static str, &'static str); 7] = [
@@ -259,6 +361,8 @@ struct Tab {
     pinned: bool,
     /// Grup warna, 0 = tanpa grup, 1..=6 = warna.
     group: u8,
+    /// Situs yang zoomnya terakhir diterapkan ke tab ini.
+    zoom_host: String,
 }
 
 impl Tab {
@@ -283,7 +387,14 @@ impl Tab {
 }
 
 #[derive(Clone, Copy)]
-struct Colors { bar: u32, field: u32, text: u32, dim: u32, hover: u32, page: u32 }
+struct Colors {
+    bar: u32,
+    field: u32,
+    text: u32,
+    dim: u32,
+    hover: u32,
+    page: u32,
+}
 
 /// Warna bar, kartu, dan latar untuk satu tema: dasar netral yang dicampur warna khas temanya.
 /// Mode terang sengaja abu-abu lembut, bukan putih, supaya tidak menyilaukan.
@@ -299,7 +410,19 @@ fn colors(theme: usize, dark: bool) -> Colors {
 /// Tinggi kartu pemberitahuan di bawah toolbar.
 const NOTICE: i32 = 66;
 
-struct Fonts { ui: Font, semi: Font, title: Font, hello: Font, big: Font, bold: Font, small: Font, icon: Font, clock: Font, head: Font, tiny: Font }
+struct Fonts {
+    ui: Font,
+    semi: Font,
+    title: Font,
+    hello: Font,
+    big: Font,
+    bold: Font,
+    small: Font,
+    icon: Font,
+    clock: Font,
+    head: Font,
+    tiny: Font,
+}
 
 impl Fonts {
     fn new(d: i32) -> Self {
@@ -324,6 +447,24 @@ pub struct App {
     hwnd: HWND,
     pub edit: HWND,
     popup: HWND,
+    /// Kotak isian dan daftar tab.
+    find_hwnd: HWND,
+    find_edit: HWND,
+    /// Kotak cari di halaman riwayat dan bookmark.
+    list_edit: HWND,
+    list_q: String,
+    find_open: bool,
+    find_tab: u64,
+    find_term: String,
+    find_count: i32,
+    find_index: i32,
+    find_exact: bool,
+    find_bad: bool,
+    /// Zoom per situs, dan label persentase yang sedang tampil.
+    zoom: HashMap<String, f64>,
+    zoom_dirty: bool,
+    badge: Option<f64>,
+    toast: HWND,
     dir: PathBuf,
     private: bool,
     set: Settings,
@@ -332,6 +473,9 @@ pub struct App {
     history_dirty: bool,
     saved_session: String,
     save_warned: bool,
+    /// Berkas yang gagal ditulis terakhir kali; dicoba lagi di `save_all`.
+    settings_dirty: bool,
+    marks_dirty: bool,
     env: Option<Env>,
     env_creating: bool,
     last_death: Option<Instant>,
@@ -453,72 +597,337 @@ pub fn key_to_cmd(vk: u16) -> Option<Cmd> {
     map_key(vk, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Chord {
+    pub vk: u16,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+pub struct Shortcut {
+    pub label: &'static str,
+    pub keys: &'static str,
+    pub cmd: Cmd,
+    pub chords: &'static [Chord],
+}
+
+const fn ch(vk: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool) -> Chord {
+    Chord { vk: vk.0, ctrl, shift, alt }
+}
+
+/// Satu sumber untuk pemetaan tombol keyboard dan daftar pintasan di Pengaturan.
+pub const SHORTCUTS: &[Shortcut] = &[
+    Shortcut { label: "Tab baru", keys: "Ctrl+T", cmd: Cmd::NewTab, chords: &[ch(VK_T, true, false, false), ch(VK_N, true, false, false)] },
+    Shortcut { label: "Tab Bara", keys: "Ctrl+Shift+E", cmd: Cmd::Burn, chords: &[ch(VK_E, true, true, false)] },
+    Shortcut { label: "Tutup tab", keys: "Ctrl+W", cmd: Cmd::CloseTab, chords: &[ch(VK_W, true, false, false), ch(VK_F4, true, false, false)] },
+    Shortcut { label: "Buka lagi tab tertutup", keys: "Ctrl+Shift+T", cmd: Cmd::Reopen, chords: &[ch(VK_T, true, true, false)] },
+    Shortcut { label: "Pindah tab", keys: "Ctrl+Tab", cmd: Cmd::NextTab, chords: &[ch(VK_TAB, true, false, false), ch(VK_NEXT, true, false, false)] },
+    Shortcut { label: "Tab sebelumnya", keys: "Ctrl+Shift+Tab", cmd: Cmd::PrevTab, chords: &[ch(VK_TAB, true, true, false), ch(VK_PRIOR, true, false, false)] },
+    Shortcut {
+        label: "Kotak alamat",
+        keys: "Ctrl+L",
+        cmd: Cmd::FocusUrl,
+        chords: &[ch(VK_L, true, false, false), ch(VK_K, true, false, false), ch(VK_D, false, false, true), ch(VK_F6, false, false, false)],
+    },
+    Shortcut { label: "Bookmark halaman", keys: "Ctrl+D", cmd: Cmd::Star, chords: &[ch(VK_D, true, false, false)] },
+    Shortcut { label: "Bookmark", keys: "Ctrl+Shift+O", cmd: Cmd::Bookmarks, chords: &[ch(VK_O, true, true, false)] },
+    Shortcut { label: "Bar bookmark", keys: "Ctrl+Shift+B", cmd: Cmd::ToggleBar, chords: &[ch(VK_B, true, true, false)] },
+    Shortcut { label: "Riwayat", keys: "Ctrl+H", cmd: Cmd::History, chords: &[ch(VK_H, true, false, false)] },
+    Shortcut { label: "Unduhan", keys: "Ctrl+J", cmd: Cmd::Downloads, chords: &[ch(VK_J, true, false, false)] },
+    Shortcut { label: "Cetak", keys: "Ctrl+P", cmd: Cmd::Print, chords: &[ch(VK_P, true, false, false)] },
+    Shortcut { label: "Jendela privat", keys: "Ctrl+Shift+N", cmd: Cmd::Private, chords: &[ch(VK_N, true, true, false)] },
+    Shortcut { label: "Muat ulang", keys: "F5", cmd: Cmd::Reload, chords: &[ch(VK_F5, false, false, false), ch(VK_R, true, false, false)] },
+    Shortcut { label: "Kembali", keys: "Alt+Left", cmd: Cmd::Back, chords: &[ch(VK_LEFT, false, false, true)] },
+    Shortcut { label: "Maju", keys: "Alt+Right", cmd: Cmd::Forward, chords: &[ch(VK_RIGHT, false, false, true)] },
+    Shortcut { label: "Layar penuh", keys: "F11", cmd: Cmd::Fullscreen, chords: &[ch(VK_F11, false, false, false)] },
+    Shortcut { label: "Home page", keys: "Alt+Home", cmd: Cmd::Home, chords: &[ch(VK_HOME, false, false, true)] },
+    Shortcut { label: "Video di jendela kecil", keys: "Alt+P", cmd: Cmd::Pip, chords: &[ch(VK_P, false, false, true)] },
+    Shortcut { label: "Tab vertikal", keys: "Ctrl+Shift+,", cmd: Cmd::SideTabs, chords: &[ch(VK_OEM_COMMA, true, true, false)] },
+    Shortcut { label: "Alat pengembang", keys: "F12", cmd: Cmd::DevTools, chords: &[ch(VK_F12, false, false, false), ch(VK_I, true, true, false)] },
+    Shortcut { label: "Cari di halaman", keys: "Ctrl+F", cmd: Cmd::Find, chords: &[ch(VK_F, true, false, false)] },
+    Shortcut { label: "Cari berikutnya", keys: "F3", cmd: Cmd::FindNext, chords: &[ch(VK_F3, false, false, false)] },
+    Shortcut { label: "Cari sebelumnya", keys: "Shift+F3", cmd: Cmd::FindPrev, chords: &[ch(VK_F3, false, true, false)] },
+    Shortcut {
+        label: "Perbesar",
+        keys: "Ctrl+=",
+        cmd: Cmd::ZoomIn,
+        chords: &[ch(VK_OEM_PLUS, true, false, false), ch(VK_OEM_PLUS, true, true, false), ch(VK_ADD, true, false, false)],
+    },
+    Shortcut { label: "Perkecil", keys: "Ctrl+-", cmd: Cmd::ZoomOut, chords: &[ch(VK_OEM_MINUS, true, false, false), ch(VK_SUBTRACT, true, false, false)] },
+    Shortcut { label: "Ukuran asli", keys: "Ctrl+0", cmd: Cmd::ZoomReset, chords: &[ch(VK_0, true, false, false), ch(VK_NUMPAD0, true, false, false)] },
+    Shortcut { label: "Pencarian cepat", keys: "Ctrl+Shift+P", cmd: Cmd::Switcher, chords: &[ch(VK_P, true, true, false)] },
+];
+
+/// Label jumlah temuan di bilah pencarian.
+pub fn find_label(count: i32, index: i32, exact: bool, bad: bool) -> String {
+    if bad {
+        return tr("Perlu WebView2 yang lebih baru").to_string();
+    }
+    if count <= 0 {
+        return tr("Tidak ada hasil").to_string();
+    }
+    if exact {
+        format!("{}/{}", index + 1, count)
+    } else {
+        tr("Ditemukan").to_string()
+    }
+}
+
+/// Faktor zoom berikutnya: 0.0 kembali ke 100%, sisanya digeser dan dibatasi 30%–400%.
+pub fn zoom_target(current: f64, step: f64) -> f64 {
+    if step == 0.0 {
+        return 1.0;
+    }
+    (((current + step).clamp(0.3, 4.0)) * 100.0).round() / 100.0
+}
+
+/// Simpan zoom satu situs; 100% berarti hapus, dan daftar dibatasi 500 situs.
+pub fn zoom_map_set(map: &mut HashMap<String, f64>, host: &str, z: f64) {
+    let z = (z * 100.0).round() / 100.0;
+    if !z.is_finite() || z == 1.0 {
+        map.remove(host);
+        return;
+    }
+    map.insert(host.to_string(), z.clamp(0.3, 4.0));
+    while map.len() > 500 {
+        let Some(k) = map.keys().next().cloned() else { break };
+        map.remove(&k);
+    }
+}
+
+/// Baca satu berkas data sambil mencatat masalahnya untuk diberitahukan sekali ke pengguna.
+fn load_or<T: serde::de::DeserializeOwned>(dir: &std::path::Path, name: &str, notes: &mut Vec<String>) -> Option<T> {
+    match store::load_checked::<T>(dir, name) {
+        store::Load::Missing => None,
+        store::Load::Ok(v) => Some(v),
+        store::Load::Recovered(v) => {
+            notes.push(trf("{} dipulihkan dari salinan terakhir.", &[&name]));
+            Some(v)
+        }
+        store::Load::Corrupt => {
+            notes.push(trf("{} rusak dan direset. Salinannya disimpan.", &[&name]));
+            None
+        }
+        store::Load::Unavailable => {
+            notes.push(trf("{} tidak bisa dibaca.", &[&name]));
+            None
+        }
+    }
+}
+
+/// Urutan baris daftar yang cocok dengan ketikan, dicocokkan ke judul atau alamat.
+pub fn filter_rows(q: &str, rows: &[(String, String)]) -> Vec<usize> {
+    let q = q.trim().to_lowercase();
+    if q.is_empty() {
+        return (0..rows.len()).collect();
+    }
+    rows.iter().enumerate().filter(|(_, (t, u))| t.to_lowercase().contains(&q) || u.to_lowercase().contains(&q)).map(|(i, _)| i).collect()
+}
+
+const MARKS_MAX: usize = 10_000;
+
+/// Bookmark sebagai berkas HTML gaya Netscape, yang bisa diimpor browser lain.
+pub fn netscape_bookmarks(v: &[Bookmark]) -> String {
+    fn esc(s: &str) -> String {
+        s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+    let mut out = String::from(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    );
+    for b in v {
+        out.push_str(&format!("    <DT><A HREF=\"{}\">{}</A>\n", esc(&b.url), esc(&b.title)));
+    }
+    out += "</DL><p>\n";
+    out
+}
+
+/// Satu baris di jendela pencarian cepat.
+#[derive(Clone)]
+pub struct SwitchRow {
+    /// 0 tab, 1 tab ditutup, 2 riwayat, 3 bookmark, 4 perintah.
+    pub kind: u8,
+    pub group: &'static str,
+    pub title: String,
+    pub sub: String,
+    pub glyph: &'static str,
+    pub act: SwitchAct,
+}
+
+#[derive(Clone)]
+pub enum SwitchAct {
+    Tab(u64),
+    Url(String),
+    Cmd(Cmd),
+}
+
+#[cfg(test)]
+fn switch_row(kind: u8, group: &'static str, title: &str, sub: &str) -> SwitchRow {
+    SwitchRow { kind, group, title: title.into(), sub: sub.into(), glyph: "", act: SwitchAct::Url(String::new()) }
+}
+
+/// Skor pencocokan huruf berurutan (tidak peka huruf besar); None bila tidak cocok.
+pub fn fuzzy(q: &str, text: &str) -> Option<i32> {
+    let q: Vec<char> = q.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    if q.is_empty() {
+        return Some(0);
+    }
+    let t: Vec<char> = text.to_lowercase().chars().collect();
+    let (mut score, mut at) = (0i32, 0usize);
+    for c in q {
+        let pos = at + t.get(at..)?.iter().position(|x| *x == c)?;
+        score += 1;
+        if pos == at {
+            score += 3;
+        }
+        if pos == 0 || t[pos - 1] == ' ' {
+            score += 5;
+        }
+        at = pos + 1;
+    }
+    Some(score)
+}
+
+/// Urutan baris yang cocok dengan ketikan; `>` hanya perintah, `@` hanya tab.
+pub fn switch_filter(rows: &[SwitchRow], q: &str) -> Vec<usize> {
+    let (q, only) = if let Some(r) = q.strip_prefix('>') {
+        (r, Some(4u8))
+    } else if let Some(r) = q.strip_prefix('@') {
+        (r, Some(0u8))
+    } else {
+        (q, None)
+    };
+    let mut out: Vec<(i32, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| only.is_none_or(|k| r.kind == k))
+        .filter_map(|(i, r)| fuzzy(q, &r.title).or_else(|| fuzzy(q, &r.sub)).map(|s| (s, i)))
+        .collect();
+    out.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    out.into_iter().map(|(_, i)| i).collect()
+}
+
+/// Buang bookmark kosong atau ganda, isi judul yang hilang, dan batasi jumlahnya.
+fn clean_marks(v: Vec<Bookmark>) -> Vec<Bookmark> {
+    let mut out: Vec<Bookmark> = Vec::new();
+    for mut b in v {
+        b.url = b.url.trim().to_string();
+        b.title = b.title.trim().to_string();
+        if b.url.is_empty() || out.iter().any(|o| o.url == b.url) {
+            continue;
+        }
+        if b.title.is_empty() {
+            b.title = host_of(&b.url).to_string();
+        }
+        out.push(b);
+        if out.len() >= MARKS_MAX {
+            break;
+        }
+    }
+    out
+}
+
+/// Buang riwayat kosong, rapikan waktu yang mustahil, dan sisakan yang terbaru.
+fn clean_history(mut v: Vec<Visit>) -> Vec<Visit> {
+    let cap = now();
+    v.retain_mut(|h| {
+        h.url = h.url.trim().to_string();
+        if h.url.is_empty() {
+            return false;
+        }
+        h.time = h.time.min(cap);
+        h.title = h.title.trim().to_string();
+        if h.title.is_empty() {
+            h.title = host_of(&h.url).to_string();
+        }
+        true
+    });
+    let extra = v.len().saturating_sub(HISTORY_MAX);
+    v.drain(..extra);
+    v
+}
+
+/// Hanya kunci host yang wajar dan faktor zoom yang masuk akal yang dipertahankan.
+fn clean_zoom(m: HashMap<String, f64>) -> HashMap<String, f64> {
+    let mut out = HashMap::new();
+    for (k, v) in m {
+        let k = k.trim().to_ascii_lowercase();
+        let ok = !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        if ok && v.is_finite() && (0.3..=4.0).contains(&v) && v != 1.0 {
+            zoom_map_set(&mut out, &k, v);
+        }
+    }
+    out
+}
+
 fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
-    use Cmd::*;
-    let v = VIRTUAL_KEY(vk);
-    Some(match (ctrl, shift, alt) {
-        (true, false, false) => match v {
-            VK_T | VK_N => NewTab,
-            VK_W | VK_F4 => CloseTab,
-            VK_L | VK_K => FocusUrl,
-            VK_R => Reload,
-            VK_D => Star,
-            VK_H => History,
-            VK_J => Downloads,
-            VK_TAB | VK_NEXT => NextTab,
-            VK_PRIOR => PrevTab,
-            _ if (0x31..=0x39).contains(&vk) => TabN((vk - 0x31) as usize),
-            _ => return None,
-        },
-        (true, true, false) => match v {
-            VK_T => Reopen,
-            VK_N => Private,
-            VK_B => ToggleBar,
-            VK_O => Bookmarks,
-            VK_E => Burn,
-            VK_OEM_COMMA => SideTabs,
-            VK_TAB => PrevTab,
-            _ => return None,
-        },
-        (false, false, true) => match v {
-            VK_LEFT => Back,
-            VK_RIGHT => Forward,
-            VK_HOME => Home,
-            VK_D => FocusUrl,
-            VK_P => Pip,
-            _ => return None,
-        },
-        (false, false, false) => match v {
-            VK_F5 => Reload,
-            VK_F6 => FocusUrl,
-            VK_F11 => Fullscreen,
-            _ => return None,
-        },
-        _ => return None,
-    })
+    let want = Chord { vk, ctrl, shift, alt };
+    if let Some(s) = SHORTCUTS.iter().find(|s| s.chords.contains(&want)) {
+        return Some(s.cmd);
+    }
+    if ctrl && !shift && !alt && (0x31..=0x39).contains(&vk) {
+        return Some(Cmd::TabN((vk - 0x31) as usize));
+    }
+    None
 }
 
 impl App {
-    pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
-        let mut set: Settings = load(&dir, "pengaturan.json").unwrap_or_default();
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, find_hwnd: HWND, toast: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
+        let mut notes: Vec<String> = Vec::new();
+        let mut set: Settings = load_or(&dir, "pengaturan.json", &mut notes).unwrap_or_default();
         set.sleep_secs = set.sleep_secs.clamp(5, 3600);
         set.burn_min = set.burn_min.clamp(1, 240);
         set.engine = set.engine.min(ENGINES.len() - 1);
+        set.discard_min = set.discard_min.min(720);
+        set.mem_limit = set.mem_limit.min(65536);
+        set.lang = set.lang.min(lang::LANGS.len() - 1);
+        set.dns = set.dns.min(ui::DNS.len() - 1);
+        set.accent = set.accent.min(ui::THEMES.len() - 1);
+        set.mode = set.mode.min(2);
         engine::ADBLOCK.set(set.adblock);
-        let marks = load(&dir, "bookmark.json").unwrap_or_else(|| {
+        let marks = load_or(&dir, "bookmark.json", &mut notes).map(clean_marks).filter(|m| !m.is_empty()).unwrap_or_else(|| {
             [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
                 .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
                 .to_vec()
         });
         let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
+        let zoom: HashMap<String, f64> = if private {
+            HashMap::new()
+        } else {
+            clean_zoom(load_or::<Vec<(String, f64)>>(&dir, "zoom.json", &mut notes).unwrap_or_default().into_iter().collect())
+        };
+        let history = if private { vec![] } else { clean_history(load_or(&dir, "riwayat.json", &mut notes).unwrap_or_default()) };
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
-            hwnd, edit, popup, private, set, marks,
-            history: if private { vec![] } else { load(&dir, "riwayat.json").unwrap_or_default() },
+            hwnd,
+            edit,
+            popup,
+            private,
+            set,
+            marks,
+            find_hwnd,
+            find_edit: HWND(std::ptr::null_mut()),
+            list_edit: HWND(std::ptr::null_mut()),
+            list_q: String::new(),
+            find_open: false,
+            find_tab: 0,
+            find_term: String::new(),
+            find_count: 0,
+            find_index: 0,
+            find_exact: true,
+            find_bad: false,
+            zoom,
+            zoom_dirty: false,
+            badge: None,
+            toast,
+            history,
             dir,
             history_dirty: false,
             saved_session: String::new(),
             save_warned: false,
+            settings_dirty: false,
+            marks_dirty: false,
             env: None,
             env_creating: false,
             last_death: None,
@@ -597,11 +1006,30 @@ impl App {
         app.mem = engine::memory_report(None);
         app.set_edit_font();
         app.apply_mode();
+        if !notes.is_empty() {
+            app.modals.push(Modal::Msg(notes.join("\n")));
+        }
         app
     }
 
     pub fn start(&mut self, url: Option<String>) {
-        let sess = if self.private || !self.set.restore { None } else { load::<Session>(&self.dir, "sesi.json") };
+        let sess = if self.private || !self.set.restore {
+            None
+        } else {
+            match store::load_checked::<Session>(&self.dir, "sesi.json") {
+                store::Load::Ok(s) => Some(s),
+                store::Load::Recovered(s) => {
+                    self.modals.push(Modal::Msg(trf("{} dipulihkan dari salinan terakhir.", &[&"sesi.json"])));
+                    Some(s)
+                }
+                store::Load::Corrupt => {
+                    self.modals.push(Modal::Msg(trf("{} rusak dan direset. Salinannya disimpan.", &[&"sesi.json"])));
+                    None
+                }
+                store::Load::Unavailable => None,
+                store::Load::Missing => None,
+            }
+        };
         if let Some(s) = sess {
             for t in &s.tabs {
                 let i = self.add_tab(&t.url, &t.title);
@@ -700,13 +1128,19 @@ impl App {
         if self.bar_hidden() {
             0
         } else {
-            self.s(88) - self.lift() + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 } + if self.news.is_some() { self.s(NOTICE) } else { 0 }
+            self.s(88) - self.lift()
+                + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 }
+                + if self.news.is_some() { self.s(NOTICE) } else { 0 }
         }
     }
 
     /// Dengan tab vertikal, toolbar naik mengisi tempat bar tab.
     fn lift(&self) -> i32 {
-        if self.set.side_tabs { self.s(40) } else { 0 }
+        if self.set.side_tabs {
+            self.s(40)
+        } else {
+            0
+        }
     }
     /// Lebar bar tab samping. Di jendela sempit hanya ikonnya.
     fn side_w(&self, w: i32) -> i32 {
@@ -749,16 +1183,42 @@ impl App {
             id,
             page: if internal { Page::from_url(url) } else { Page::Web },
             url: if internal { String::new() } else { url.into() },
-            title: if internal { String::new() } else if title.is_empty() { host_of(url).into() } else { title.into() },
+            title: if internal {
+                String::new()
+            } else if title.is_empty() {
+                host_of(url).into()
+            } else {
+                title.into()
+            },
             icon: self.icons.get(host_of(url)).cloned(),
-            view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
-            audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0,
+            view: None,
+            creating: false,
+            shown: false,
+            err: None,
+            loading: false,
+            back: false,
+            fwd: false,
+            audio: false,
+            muted: false,
+            downloads: 0,
+            seen: Instant::now(),
+            pip: false,
+            burn: None,
+            pinned: false,
+            group: 0,
+            zoom_host: String::new(),
         });
         self.tabs.len() - 1
     }
 
     fn activate(&mut self, i: usize) {
+        if self.tabs.is_empty() {
+            return;
+        }
         let i = i.min(self.tabs.len() - 1);
+        if self.find_open && self.tabs[i].id != self.find_tab {
+            self.close_find(false);
+        }
         self.cur().seen = Instant::now();
         self.active = i;
         if self.tabs[i].group != 0 {
@@ -771,11 +1231,15 @@ impl App {
         self.page_full = false;
         self.hide_suggest();
         self.cur().seen = Instant::now();
+        self.apply_zoom(i, false);
         self.entered_page();
         self.focus_content();
     }
 
     fn entered_page(&mut self) {
+        if self.find_open && self.cur().page != Page::Web {
+            self.close_find(false);
+        }
         match self.cur().page {
             Page::Web => self.ensure_view(self.active),
             Page::Memory => self.mem = engine::memory_report(self.env.as_ref()),
@@ -877,10 +1341,10 @@ impl App {
             return;
         }
         self.fetching = true;
-        let dir = std::env::temp_dir().join("Madify-Update");
+        let dir = std::env::temp_dir().join(format!("Madify-Update-{}-{}", std::process::id(), store::now()));
         self.update_job(move || {
             Some(match update::fetch(&n, &dir) {
-                Ok(f) => update::Msg::Ready(f),
+                Ok((f, sha)) => update::Msg::Ready(f, sha),
                 Err(e) => update::Msg::Failed(e),
             })
         });
@@ -891,9 +1355,14 @@ impl App {
         let fail = |e: String| Modal::Msg(format!("{}\n\n{e}", tr("Pembaruan gagal. Coba lagi nanti.")));
         match m {
             update::Msg::News(n) => self.news = Some(n),
-            update::Msg::Ready(setup) => {
+            update::Msg::Ready(setup, sha) => {
                 // Installer menunggu Madify tertutup, mengganti exe ini, lalu membukanya lagi.
                 self.fetching = false;
+                if !update::verified(&setup, &sha) {
+                    let _ = std::fs::remove_file(&setup);
+                    self.modals.push(fail("SHA-256".into()));
+                    return;
+                }
                 let r = std::env::current_exe().and_then(|e| std::process::Command::new(setup).arg("--update").arg(e).spawn());
                 match r {
                     Ok(_) => self.handle(Ev::ForceQuit),
@@ -919,10 +1388,8 @@ impl App {
             t.creating = false;
             t.loading = false;
         }
-        self.modals.push(Modal::Msg(format!(
-            "{}\n\n{e}",
-            tr("Mesin web (WebView2 Runtime) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh.")
-        )));
+        self.modals
+            .push(Modal::Msg(format!("{}\n\n{e}", tr("Mesin web (WebView2 Runtime) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh."))));
     }
 
     fn open_new(&mut self, url: &str) {
@@ -969,6 +1436,10 @@ impl App {
     }
 
     fn open_page(&mut self, p: Page) {
+        self.list_q.clear();
+        if !self.list_edit.0.is_null() {
+            let _ = unsafe { SetWindowTextW(self.list_edit, &HSTRING::from("")) };
+        }
         let url = p.info().map_or("madify://home", |x| x.1);
         if let Some(i) = self.tabs.iter().position(|t| t.page == p) {
             self.activate(i);
@@ -980,6 +1451,9 @@ impl App {
     }
 
     fn close(&mut self, i: usize, force: bool) {
+        if i >= self.tabs.len() {
+            return;
+        }
         if !force && self.tabs[i].downloads > 0 {
             self.modals.push(Modal::ConfirmClose(self.tabs[i].id));
             return;
@@ -997,7 +1471,7 @@ impl App {
         }
         drop(t);
         if i == self.active {
-            self.active = i.min(self.tabs.len() - 1);
+            self.active = i.min(self.tabs.len().saturating_sub(1));
             self.activate(self.active);
         } else if i < self.active {
             self.active -= 1;
@@ -1025,12 +1499,12 @@ impl App {
     }
     fn save_settings(&mut self) {
         if !self.private {
-            Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "pengaturan.json", &self.set);
+            self.settings_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "pengaturan.json", &self.set);
         }
     }
     fn save_marks(&mut self) {
         if !self.private {
-            Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "bookmark.json", &self.marks);
+            self.marks_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "bookmark.json", &self.marks);
         }
     }
     /// Tata ulang tab: yang disematkan ke kiri, lalu dikelompokkan per warna grup, sisanya mengikuti.
@@ -1073,9 +1547,18 @@ impl App {
             return;
         }
         self.save_place();
+        // Tulis ulang yang tadinya gagal (disk penuh, berkas terkunci) selagi masih ada kesempatan.
+        if self.settings_dirty {
+            self.save_settings();
+        }
+        if self.marks_dirty {
+            self.save_marks();
+        }
+        if self.zoom_dirty {
+            self.save_zoom();
+        }
         if self.history_dirty {
-            self.history_dirty =
-                !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
+            self.history_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
         }
         // Tab Bara tidak pernah ditulis ke disk.
         let s = Session {
@@ -1083,20 +1566,13 @@ impl App {
                 .tabs
                 .iter()
                 .filter(|t| t.burn.is_none())
-                .map(|t| store::SavedTab {
-                    url: t.page.info().map_or(t.url.clone(), |p| p.1.into()),
-                    title: t.title.clone(),
-                    pinned: t.pinned,
-                    group: t.group,
-                })
+                .map(|t| store::SavedTab { url: t.page.info().map_or(t.url.clone(), |p| p.1.into()), title: t.title.clone(), pinned: t.pinned, group: t.group })
                 .collect(),
             active: self.tabs[..self.active].iter().filter(|t| t.burn.is_none()).count(),
             groups: self.groups.clone(),
         };
         let raw = serde_json::to_string(&s).unwrap_or_default();
-        if raw != self.saved_session
-            && Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "sesi.json", &s)
-        {
+        if raw != self.saved_session && Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "sesi.json", &s) {
             self.saved_session = raw;
         }
     }
@@ -1187,6 +1663,11 @@ impl App {
                         self.tabs[i].icon = self.icons.get(host_of(&url)).cloned();
                     }
                     self.tabs[i].url = url;
+                    self.apply_zoom(i, false);
+                    self.apply_shields(i);
+                    if let Some(v) = self.tabs[i].view.as_ref() {
+                        v.reset_blocked();
+                    }
                     if !new_doc {
                         self.visit(i);
                     }
@@ -1194,6 +1675,9 @@ impl App {
             }
             Ev::Loading(id) => {
                 if let Some(i) = self.index(id) {
+                    if self.find_open && id == self.find_tab {
+                        self.close_find(false);
+                    }
                     self.tabs[i].loading = true;
                     self.tabs[i].err = None;
                     self.tabs[i].pip = false;
@@ -1256,9 +1740,11 @@ impl App {
                 }
             }
             Ev::OpenTab(id, u) => {
-                // Tautan dari Tab Bara tetap di Tab Bara, dengan sisa waktu yang sama.
-                let burn = self.index(id).and_then(|i| self.tabs[i].burn);
-                self.open_with(&u, burn);
+                if store::safe_scheme(&u) {
+                    // Tautan dari Tab Bara tetap di Tab Bara, dengan sisa waktu yang sama.
+                    let burn = self.index(id).and_then(|i| self.tabs[i].burn);
+                    self.open_with(&u, burn);
+                }
             }
             Ev::CloseTab(engine::POP_ID) => self.ext_pop = None,
             Ev::CloseTab(id) => {
@@ -1379,13 +1865,26 @@ impl App {
                 self.scroll = 0;
                 self.save_all();
             }
-            Ev::ClearData => match self.tabs.iter().filter(|t| t.burn.is_none()).find_map(|t| t.view.as_ref()) {
-                Some(v) => {
-                    v.clear_data();
-                    self.modals.push(Modal::Msg(tr("Cookie, cache, dan data situs dihapus.").into()));
+            Ev::ClearData(hist, cookies, cache) => {
+                if hist {
+                    self.history.clear();
+                    self.closed.clear();
+                    self.scroll = 0;
+                    self.history_dirty = true;
+                    self.save_all();
                 }
-                None => self.modals.push(Modal::Msg(tr("Buka satu situs dulu, lalu coba lagi. Mesin web sedang tidak menyala.").into())),
-            },
+                if cookies || cache {
+                    match self.tabs.iter().filter(|t| t.burn.is_none()).find_map(|t| t.view.as_ref()) {
+                        Some(v) => v.clear_data(cookies, cache),
+                        None if !hist => self.modals.push(Modal::Msg(tr("Buka satu situs dulu, lalu coba lagi. Mesin web sedang tidak menyala.").into())),
+                        None => {}
+                    }
+                }
+            }
+            Ev::Cleared(ok) => {
+                let msg = if ok { tr("Cookie, cache, dan data situs dihapus.") } else { tr("Sebagian data situs gagal dihapus.") };
+                self.modals.push(Modal::Msg(msg.into()));
+            }
             Ev::Cmd(c) => self.command(c),
             Ev::Go(t) => {
                 let u = store::resolve(&t, self.set.engine);
@@ -1418,7 +1917,11 @@ impl App {
                 }
                 paint = false;
             }
-            Ev::Save => self.save_all(),
+            Ev::SaveQuit => {
+                self.save_warned = true;
+                self.save_all();
+                paint = false;
+            }
             Ev::Tick => {
                 self.ask_update();
                 self.refresh_exts();
@@ -1445,6 +1948,11 @@ impl App {
                 }
             }
             Ev::Import(f) => self.import(&f),
+            Ev::ExportMarks(f) => match std::fs::write(&f, netscape_bookmarks(&self.marks)) {
+                Ok(_) => self.modals.push(Modal::Msg(tr("Bookmark diekspor.").into())),
+                Err(e) => self.modals.push(Modal::Msg(format!("{}\n\n{e}", tr("Ekspor gagal.")))),
+            },
+            Ev::EditMark(i) => self.open_edit_mark(i),
             Ev::Ext(e) => self.ext_event(e),
             Ev::ExtMsg => self.ext_msg(),
             Ev::Wheel(d) if self.over_side() => self.side_scroll -= d * self.s(74) / 120,
@@ -1458,11 +1966,9 @@ impl App {
             }
             Ev::UrlEnter => {
                 let t = self.edit_text();
-                if !t.trim().is_empty() {
-                    if !self.typed_dns(&t) {
-                        let u = store::resolve(&t, self.set.engine);
-                        self.navigate(&u);
-                    }
+                if !t.trim().is_empty() && !self.typed_dns(&t) {
+                    let u = store::resolve(&t, self.set.engine);
+                    self.navigate(&u);
                 }
             }
             Ev::UrlEsc => {
@@ -1530,8 +2036,7 @@ impl App {
                 }
                 let typing = unsafe { GetFocus() } == self.edit;
                 let inside = p.x >= 0 && p.x < r.right;
-                let want = inside && p.y >= 0 && (p.y <= 1 || self.peek && p.y < self.chrome_h() + self.s(24))
-                    || self.peek && (typing || self.pop.is_some());
+                let want = inside && p.y >= 0 && (p.y <= 1 || self.peek && p.y < self.chrome_h() + self.s(24)) || self.peek && (typing || self.pop.is_some());
                 paint = want != self.peek;
                 self.peek = want;
             }
@@ -1580,6 +2085,56 @@ impl App {
             Ev::PopKey(k) => {
                 self.pop_key(k);
                 paint = false;
+            }
+            Ev::DlgKey(k) => {
+                self.dlg_key(k);
+                paint = false;
+            }
+            Ev::Find(tab, count, index, exact) => {
+                self.find_event(tab, count, index, exact);
+                paint = false;
+            }
+            Ev::FindTyped => {
+                self.find_typed();
+                paint = false;
+            }
+            Ev::FindKey(k) => {
+                self.find_key(k);
+                paint = false;
+            }
+            Ev::FindClick(x, y) => {
+                self.find_click(x, y);
+                paint = false;
+            }
+            Ev::ZoomWheel(d) => {
+                if self.cur().page == Page::Web {
+                    self.zoom_by(self.active, d as f64 * 0.1);
+                }
+                paint = false;
+            }
+            Ev::SwitchTyped => {
+                self.switch_typed();
+                paint = false;
+            }
+            Ev::SwitchKey(k) => {
+                self.switch_key(k);
+                paint = false;
+            }
+            Ev::BadgeEnd => {
+                self.badge = None;
+                unsafe {
+                    let _ = ShowWindow(self.toast, SW_HIDE);
+                    let _ = KillTimer(Some(self.hwnd), 5);
+                }
+                paint = false;
+            }
+            Ev::ListTyped => {
+                self.list_typed();
+                paint = false;
+            }
+            Ev::ListEsc => {
+                self.list_clear();
+                paint = true;
             }
             Ev::PopBlur => {
                 // Abaikan kabar basi bila menu lain sudah terbuka lagi.
@@ -1666,6 +2221,8 @@ impl App {
                 if normal && !std::mem::replace(&mut self.ext_synced, true) {
                     self.sync_exts();
                 }
+                self.apply_zoom(i, true);
+                self.apply_shields(i);
                 let t = &mut self.tabs[i];
                 if let Some(v) = &t.view {
                     v.go(&url);
@@ -1704,9 +2261,9 @@ impl App {
                     self.open_new(&u);
                 }
             }
-            Cmd::NextTab => self.activate((self.active + 1) % n),
-            Cmd::PrevTab => self.activate((self.active + n - 1) % n),
-            Cmd::TabN(8) => self.activate(n - 1),
+            Cmd::NextTab => self.activate((self.active + 1) % n.max(1)),
+            Cmd::PrevTab => self.activate((self.active + n.max(1) - 1) % n.max(1)),
+            Cmd::TabN(8) => self.activate(n.saturating_sub(1)),
             Cmd::TabN(i) => {
                 if i < n {
                     self.activate(i);
@@ -1785,7 +2342,7 @@ impl App {
                 self.set.side_tabs = !self.set.side_tabs;
                 self.save_settings();
             }
-            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
+            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::DevTools => {
                 let dark = self.dark;
                 let t = self.cur();
                 match (t.page, &t.view) {
@@ -1793,14 +2350,37 @@ impl App {
                         Cmd::Pip => v.pip(t.id),
                         Cmd::Reader => v.reader(dark),
                         Cmd::Print => v.print(),
-                        Cmd::ZoomIn => v.zoom(0.1),
-                        Cmd::ZoomOut => v.zoom(-0.1),
-                        _ => v.zoom(0.0),
+                        _ => v.open_devtools(),
                     },
                     _ => self.modals.push(Modal::Msg(tr("Buka halaman web dulu untuk memakai fitur ini.").into())),
                 }
             }
+            Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
+                if self.cur().page == Page::Web && self.cur().view.is_some() {
+                    let step = match c {
+                        Cmd::ZoomIn => 0.1,
+                        Cmd::ZoomOut => -0.1,
+                        _ => 0.0,
+                    };
+                    self.zoom_by(self.active, step);
+                } else {
+                    self.modals.push(Modal::Msg(tr("Buka halaman web dulu untuk memakai fitur ini.").into()));
+                }
+            }
             Cmd::Private => self.modals.push(Modal::Private),
+            Cmd::Switcher => self.modals.push(Modal::Switcher),
+            Cmd::Find => {
+                if self.cur().page == Page::Web && self.cur().view.is_some() {
+                    self.open_find();
+                }
+            }
+            Cmd::FindNext | Cmd::FindPrev => {
+                if self.find_open {
+                    self.find_next(c == Cmd::FindPrev);
+                } else if self.cur().page == Page::Web && self.cur().view.is_some() {
+                    self.open_find();
+                }
+            }
             Cmd::ToggleBar => {
                 self.set.bookmark_bar = !self.set.bookmark_bar;
                 self.save_settings();
@@ -1947,6 +2527,304 @@ impl App {
         }
     }
 
+    // ---- pencarian di halaman ----
+
+    fn open_find(&mut self) {
+        if self.find_edit.0.is_null() {
+            let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.find_hwnd, GWLP_HINSTANCE) } as *mut _);
+            let Ok(e) = (unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("EDIT"),
+                    None,
+                    WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                    0,
+                    0,
+                    10,
+                    10,
+                    Some(self.find_hwnd),
+                    Some(HMENU(2 as _)),
+                    Some(inst),
+                    None,
+                )
+            }) else {
+                return;
+            };
+            self.find_edit = e;
+            unsafe {
+                let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+            }
+            crate::input::attach(e, crate::input::Role::Find);
+        }
+        self.find_open = true;
+        self.find_tab = self.cur().id;
+        self.find_term.clear();
+        self.find_count = 0;
+        self.find_index = 0;
+        self.find_exact = true;
+        self.find_bad = false;
+        unsafe {
+            let _ = SetWindowTextW(self.find_edit, &HSTRING::from(""));
+            self.sync();
+            let _ = SetForegroundWindow(self.find_hwnd);
+            let _ = SetFocus(Some(self.find_edit));
+            let _ = SendMessageW(self.find_edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+        self.repaint_find();
+    }
+
+    fn close_find(&mut self, refocus: bool) {
+        if !self.find_open {
+            return;
+        }
+        if let Some(v) = self.cur().view.as_ref() {
+            v.find_stop();
+        }
+        self.find_open = false;
+        self.find_term.clear();
+        self.find_count = 0;
+        self.find_index = 0;
+        self.find_bad = false;
+        let _ = unsafe { ShowWindow(self.find_hwnd, SW_HIDE) };
+        if refocus {
+            self.focus_content();
+        }
+        self.sync();
+    }
+
+    fn repaint_find(&self) {
+        let _ = unsafe { InvalidateRect(Some(self.find_hwnd), None, false) };
+    }
+
+    fn find_event(&mut self, tab: u64, count: i32, index: i32, exact: bool) {
+        if !self.find_open || tab != self.find_tab {
+            return;
+        }
+        self.find_bad = count < 0;
+        self.find_count = count.max(0);
+        self.find_index = index.max(0);
+        self.find_exact = exact;
+        self.repaint_find();
+    }
+
+    fn find_typed(&mut self) {
+        if !self.find_open {
+            return;
+        }
+        let t = win_text(self.find_edit);
+        if t.is_empty() {
+            if let Some(v) = self.cur().view.as_ref() {
+                v.find_stop();
+            }
+            self.find_term.clear();
+            self.find_count = 0;
+            self.find_index = 0;
+            self.find_bad = false;
+            self.repaint_find();
+            return;
+        }
+        self.find_term = t.clone();
+        let tab = self.find_tab;
+        if let Some(v) = self.cur().view.as_ref() {
+            v.find_start(tab, &t);
+        }
+    }
+
+    fn find_next(&mut self, back: bool) {
+        if !self.find_open {
+            return;
+        }
+        let t = win_text(self.find_edit);
+        if t.is_empty() {
+            return;
+        }
+        let baru = t != self.find_term;
+        self.find_term = t.clone();
+        let tab = self.find_tab;
+        if let Some(v) = self.cur().view.as_ref() {
+            if baru {
+                v.find_start(tab, &t);
+            } else {
+                v.find_next(tab, &t, back);
+            }
+        }
+    }
+
+    fn find_key(&mut self, vk: u16) {
+        match VIRTUAL_KEY(vk) {
+            VK_ESCAPE => self.close_find(true),
+            VK_RETURN | VK_F3 => {
+                let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+                self.find_next(shift);
+            }
+            _ => {}
+        }
+    }
+
+    fn find_click(&mut self, x: i32, y: i32) {
+        let mut r = RECT::default();
+        let _ = unsafe { GetClientRect(self.find_hwnd, &mut r) };
+        let inside = |hr: &RECT| x >= hr.left && x < hr.right && y >= hr.top && y < hr.bottom;
+        match self.find_hits(r.right, r.bottom).iter().find(|(hr, _)| inside(hr)).map(|(_, i)| *i) {
+            Some(0) => self.find_next(true),
+            Some(1) => self.find_next(false),
+            Some(2) => self.close_find(true),
+            _ => {}
+        }
+    }
+
+    // ---- zoom per situs ----
+
+    /// Terapkan zoom tersimpan untuk situs tab ini, bila host-nya berganti.
+    fn apply_zoom(&mut self, i: usize, force: bool) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let key = store::site_key(&t.url).unwrap_or_default();
+        if !force && t.zoom_host == key {
+            return;
+        }
+        let z = self.zoom.get(&key).copied().unwrap_or(1.0);
+        self.tabs[i].zoom_host = key;
+        if let Some(v) = self.tabs[i].view.as_ref() {
+            v.set_zoom(z);
+        }
+    }
+
+    fn save_zoom(&mut self) {
+        let pairs: Vec<(String, f64)> = self.zoom.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        self.zoom_dirty = !store::save(&self.dir, "zoom.json", &pairs);
+    }
+
+    /// Geser zoom tab aktif. Tab Bara dan jendela privat hanya mengubah tampilan, tidak disimpan.
+    fn zoom_by(&mut self, i: usize, step: f64) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let Some(v) = t.view.as_ref() else { return };
+        let z = zoom_target(v.zoom_now(), step);
+        v.set_zoom(z);
+        let keep = !self.private && t.burn.is_none();
+        let host = store::site_key(&t.url);
+        if let (true, Some(h)) = (keep, host) {
+            zoom_map_set(&mut self.zoom, &h, z);
+            self.save_zoom();
+        }
+        self.show_badge(z);
+    }
+
+    fn show_badge(&mut self, z: f64) {
+        self.badge = Some(z);
+        let (w, h) = (self.s(110), self.s(48));
+        let mut p = POINT { x: self.content.left + (self.content.right - self.content.left - w) / 2, y: self.content.top + self.s(16) };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut p);
+            let _ = SetWindowPos(self.toast, Some(HWND_TOPMOST), p.x, p.y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            let _ = InvalidateRect(Some(self.toast), None, false);
+            SetTimer(Some(self.hwnd), 5, 900, None);
+        }
+    }
+
+    // ---- shields per situs ----
+
+    fn shields_on(&self, url: &str) -> bool {
+        self.set.adblock && !store::shields_allowed(&self.set.shields_off, url)
+    }
+
+    /// Samakan keadaan shields dan skrip kosmetik satu tab dengan pengaturannya.
+    fn apply_shields(&mut self, i: usize) {
+        let Some(t) = self.tabs.get(i) else { return };
+        let on = self.shields_on(&t.url);
+        if let Some(v) = &t.view {
+            v.set_shields(on);
+            v.set_allow(&self.set.shields_off);
+        }
+    }
+
+    /// Nyalakan atau matikan shields untuk situs tab aktif, lalu muat ulang halamannya.
+    fn toggle_shields(&mut self) {
+        let Some(t) = self.tabs.get(self.active) else { return };
+        if t.page != Page::Web {
+            return;
+        }
+        if t.burn.is_some() {
+            self.modals.push(Modal::Msg(tr("Tab Bara tidak menyimpan pengaturan shields.").into()));
+            return;
+        }
+        let Some(key) = store::site_key(&t.url) else { return };
+        let on = self.shields_on(&t.url);
+        let at = self.set.shields_off.iter().position(|h| h == &key);
+        match (on, at) {
+            (true, None) => self.set.shields_off.push(key.clone()),
+            (false, Some(n)) => {
+                self.set.shields_off.remove(n);
+            }
+            _ => {}
+        }
+        for i in 0..self.tabs.len() {
+            if store::site_key(&self.tabs[i].url).as_deref() == Some(key.as_str()) {
+                self.apply_shields(i);
+            }
+        }
+        if let Some(v) = self.tabs[self.active].view.as_ref() {
+            v.reload();
+        }
+        self.save_settings();
+    }
+
+    fn switch_rows(&self) -> Vec<SwitchRow> {
+        let mut v: Vec<SwitchRow> = Vec::new();
+        for t in &self.tabs {
+            v.push(SwitchRow {
+                kind: 0,
+                group: "Tab",
+                title: t.label().to_string(),
+                sub: t.address().to_string(),
+                glyph: "\u{E7C4}",
+                act: SwitchAct::Tab(t.id),
+            });
+        }
+        for (u, t) in self.closed.iter().rev().take(10) {
+            v.push(SwitchRow {
+                kind: 1,
+                group: "Tab ditutup",
+                title: if t.is_empty() { host_of(u).to_string() } else { t.clone() },
+                sub: u.clone(),
+                glyph: "\u{E8BB}",
+                act: SwitchAct::Url(u.clone()),
+            });
+        }
+        let mut seen = std::collections::HashSet::new();
+        for h in self.history.iter().rev() {
+            if seen.insert(h.url.clone()) && seen.len() <= 20 {
+                v.push(SwitchRow {
+                    kind: 2,
+                    group: "Riwayat",
+                    title: h.title.clone(),
+                    sub: h.url.clone(),
+                    glyph: "\u{E81C}",
+                    act: SwitchAct::Url(h.url.clone()),
+                });
+            }
+        }
+        for m in self.marks.iter().take(50) {
+            v.push(SwitchRow { kind: 3, group: "Bookmark", title: m.title.clone(), sub: m.url.clone(), glyph: "\u{E734}", act: SwitchAct::Url(m.url.clone()) });
+        }
+        let mut cmds: Vec<(&'static str, Cmd)> = SHORTCUTS.iter().map(|s| (s.label, s.cmd)).collect();
+        for (l, c) in [
+            ("Pengaturan", Cmd::Settings),
+            ("Pemakaian memori", Cmd::Memory),
+            ("Ekstensi", Cmd::Extensions),
+            ("Unduhan", Cmd::Downloads),
+            ("Riwayat", Cmd::History),
+            ("Bookmark", Cmd::Bookmarks),
+        ] {
+            if !cmds.iter().any(|(_, x)| *x == c) {
+                cmds.push((l, c));
+            }
+        }
+        for (l, c) in cmds {
+            v.push(SwitchRow { kind: 4, group: "Perintah", title: tr(l).to_string(), sub: String::new(), glyph: "\u{E756}", act: SwitchAct::Cmd(c) });
+        }
+        v
+    }
+
     // ---- tata letak ----
 
     /// Samakan jendela anak (kotak alamat, halaman web) dengan state.
@@ -1977,13 +2855,71 @@ impl App {
         }
         let o = self.omni_rect(r.right);
         let h = self.s(19);
-        let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(72) - self.offer_w);
+        let (x, w) = (o.left + self.s(34), o.right - o.left - self.s(100) - self.offer_w);
         unsafe {
             let _ = SetWindowPos(self.edit, None, x, o.top + (o.bottom - o.top - h) / 2, w.max(0), h, SWP_NOZORDER | SWP_NOACTIVATE);
             let want = !self.bar_hidden();
             if IsWindowVisible(self.edit).as_bool() != want && !min {
                 let _ = ShowWindow(self.edit, if want { SW_SHOWNA } else { SW_HIDE });
             }
+        }
+        if self.find_open {
+            if min || self.cur().page != Page::Web {
+                let _ = unsafe { ShowWindow(self.find_hwnd, SW_HIDE) };
+            } else {
+                let (fw, fh) = (self.s(320), self.s(44));
+                let mut p = POINT { x: self.content.right - fw - self.s(12), y: self.content.top + self.s(10) };
+                unsafe {
+                    let _ = ClientToScreen(self.hwnd, &mut p);
+                    let _ = SetWindowPos(self.find_hwnd, Some(HWND_TOP), p.x, p.y, fw, fh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    let _ = SetWindowPos(
+                        self.find_edit,
+                        None,
+                        self.s(38),
+                        self.s(12),
+                        (fw - self.s(38) - self.s(104)).max(0),
+                        self.s(20),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                    let _ = ShowWindow(self.find_edit, SW_SHOWNA);
+                }
+            }
+        }
+        if matches!(self.cur().page, Page::History | Page::Bookmarks) && !min {
+            if self.list_edit.0.is_null() {
+                let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.hwnd, GWLP_HINSTANCE) } as *mut _);
+                if let Ok(e) = unsafe {
+                    CreateWindowExW(
+                        WINDOW_EX_STYLE(0),
+                        w!("EDIT"),
+                        None,
+                        WS_CHILD | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+                        0,
+                        0,
+                        10,
+                        10,
+                        Some(self.hwnd),
+                        Some(HMENU(4 as _)),
+                        Some(inst),
+                        None,
+                    )
+                } {
+                    self.list_edit = e;
+                    unsafe {
+                        let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+                    }
+                    crate::input::attach(e, crate::input::Role::ListEdit);
+                }
+            }
+            let w = self.s(860).min(self.content.right - self.s(40));
+            let x = (self.content.right - w) / 2;
+            unsafe {
+                let _ =
+                    SetWindowPos(self.list_edit, None, x, self.content.top + self.s(14), (w - self.s(44)).max(0), self.s(30), SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = ShowWindow(self.list_edit, SW_SHOWNA);
+            }
+        } else if !self.list_edit.0.is_null() {
+            let _ = unsafe { ShowWindow(self.list_edit, SW_HIDE) };
         }
         let t = &self.tabs[active];
         let now = (t.id, t.address().to_string());
@@ -2145,7 +3081,30 @@ impl App {
             },
             Hit::Meter => self.modals.push(Modal::Meter),
             Hit::Burn => self.command(Cmd::Burn),
-            Hit::Shield => self.handle(Ev::Section(3)),
+            Hit::Shield => {
+                if self.cur().page == Page::Web {
+                    self.modals.push(Modal::Shield);
+                } else {
+                    self.handle(Ev::Section(3));
+                }
+            }
+            Hit::ShieldAllow(i) => {
+                if i < self.set.shields_off.len() {
+                    let host = self.set.shields_off.remove(i);
+                    for j in 0..self.tabs.len() {
+                        if store::site_key(&self.tabs[j].url).as_deref() == Some(host.as_str()) {
+                            self.apply_shields(j);
+                        }
+                    }
+                    if store::site_key(&self.cur().url).as_deref() == Some(host.as_str()) {
+                        if let Some(v) = self.cur().view.as_ref() {
+                            v.reload();
+                        }
+                    }
+                    self.save_settings();
+                }
+            }
+            Hit::ListClear => self.list_clear(),
             Hit::Nav(i) => {
                 self.section = i;
                 self.scroll = 0;
@@ -2186,7 +3145,11 @@ impl App {
 
     fn mouse_move(&mut self, x: i32, y: i32, left: bool) -> bool {
         if let (true, Some(Hit::Tab(id))) = (left, self.pressed) {
-            let at = if self.set.side_tabs { (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37) } else { (x - self.s(10)) / self.tab_w.max(1) };
+            let at = if self.set.side_tabs {
+                (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37)
+            } else {
+                (x - self.s(10)) / self.tab_w.max(1)
+            };
             let to = at.clamp(0, self.tabs.len() as i32 - 1) as usize;
             if let Some(from) = self.index(id).filter(|f| *f != to) {
                 let t = self.tabs.remove(from);
@@ -2210,6 +3173,31 @@ impl App {
             Page::Memory => self.mem.len(),
             _ => 0,
         }
+    }
+
+    /// Indeks baris (urutan tampil) yang lolos saringan kotak cari.
+    fn shown_rows(&self) -> Vec<usize> {
+        let page = self.tabs.get(self.active).map_or(Page::Home, |t| t.page);
+        let rows: Vec<(String, String)> = match page {
+            Page::History => self.history.iter().rev().map(|v| (v.title.clone(), v.url.clone())).collect(),
+            Page::Bookmarks => self.marks.iter().map(|m| (m.title.clone(), m.url.clone())).collect(),
+            _ => return (0..self.row_count()).collect(),
+        };
+        filter_rows(&self.list_q, &rows)
+    }
+
+    fn list_typed(&mut self) {
+        self.list_q = win_text(self.list_edit);
+        self.scroll = 0;
+    }
+
+    fn list_clear(&mut self) {
+        self.list_q.clear();
+        if !self.list_edit.0.is_null() {
+            let _ = unsafe { SetWindowTextW(self.list_edit, &HSTRING::from("")) };
+        }
+        self.scroll = 0;
+        self.focus_content();
     }
 
     /// Judul, keterangan, teks kanan, bisa dihapus.
@@ -2311,10 +3299,158 @@ mod tests {
         assert_eq!(map_key(VK_T.0, true, true, false), Some(Cmd::Reopen));
         assert_eq!(map_key(VK_E.0, true, true, false), Some(Cmd::Burn));
         assert_eq!(map_key(VK_P.0, false, false, true), Some(Cmd::Pip));
+        assert_eq!(map_key(VK_P.0, true, false, false), Some(Cmd::Print));
+        assert_eq!(map_key(VK_F12.0, false, false, false), Some(Cmd::DevTools));
+        assert_eq!(map_key(VK_I.0, true, true, false), Some(Cmd::DevTools));
         assert_eq!(map_key(0x39, true, false, false), Some(Cmd::TabN(8)));
         assert_eq!(map_key(VK_T.0, false, false, false), None);
         // AltGr (Ctrl+Alt) dipakai untuk mengetik, bukan pintasan.
         assert_eq!(map_key(VK_D.0, true, false, true), None);
+    }
+
+    fn parse_chord(s: &str) -> Chord {
+        let (mut ctrl, mut shift, mut alt, mut vk) = (false, false, false, 0u16);
+        for part in s.split('+') {
+            match part {
+                "Ctrl" => ctrl = true,
+                "Shift" => shift = true,
+                "Alt" => alt = true,
+                "Tab" => vk = VK_TAB.0,
+                "Home" => vk = VK_HOME.0,
+                "Left" => vk = VK_LEFT.0,
+                "Right" => vk = VK_RIGHT.0,
+                "F5" => vk = VK_F5.0,
+                "F3" => vk = VK_F3.0,
+                "F11" => vk = VK_F11.0,
+                "F12" => vk = VK_F12.0,
+                "=" => vk = VK_OEM_PLUS.0,
+                "-" => vk = VK_OEM_MINUS.0,
+                "," => vk = VK_OEM_COMMA.0,
+                "" => {}
+                k if k.len() == 1 => vk = k.as_bytes()[0].to_ascii_uppercase() as u16,
+                other => panic!("tombol tidak dikenal: {other}"),
+            }
+        }
+        assert_ne!(vk, 0, "pintasan kosong: {s}");
+        Chord { vk, ctrl, shift, alt }
+    }
+
+    #[test]
+    fn tabel_pintasan() {
+        let mut seen = std::collections::HashSet::new();
+        for s in SHORTCUTS {
+            assert!(!s.chords.is_empty(), "tanpa tombol: {}", s.label);
+            let shown = parse_chord(s.keys);
+            assert!(s.chords.contains(&shown), "label {} tidak cocok dengan chord {}", s.keys, s.label);
+            for ch in s.chords {
+                assert!(seen.insert(*ch), "tombol ganda pada {}", s.label);
+                assert_eq!(map_key(ch.vk, ch.ctrl, ch.shift, ch.alt), Some(s.cmd), "gagal untuk {}", s.label);
+            }
+        }
+        assert!(SHORTCUTS.iter().any(|s| s.cmd == Cmd::Find));
+    }
+
+    #[test]
+    fn label_pencarian() {
+        assert_eq!(find_label(17, 2, true, false), "3/17");
+        assert_eq!(find_label(0, 0, true, false), tr("Tidak ada hasil"));
+        assert_eq!(find_label(1, 0, false, false), tr("Ditemukan"));
+        assert_eq!(find_label(0, 0, false, false), tr("Tidak ada hasil"));
+        assert_eq!(find_label(5, 0, true, true), tr("Perlu WebView2 yang lebih baru"));
+    }
+
+    #[test]
+    fn bersihkan_data() {
+        let m = clean_marks(vec![
+            Bookmark { url: " https://a.com ".into(), title: "A".into() },
+            Bookmark { url: "".into(), title: "kosong".into() },
+            Bookmark { url: "https://a.com".into(), title: "A lagi".into() },
+            Bookmark { url: "https://b.com".into(), title: "  ".into() },
+        ]);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].url, "https://a.com");
+        assert_eq!(m[0].title, "A");
+        assert_eq!(m[1].title, "b.com");
+
+        let h = clean_history(vec![
+            Visit { url: "https://a.com/1".into(), title: "".into(), time: 5 },
+            Visit { url: "  ".into(), title: "x".into(), time: 6 },
+            Visit { url: "https://a.com/2".into(), title: "y".into(), time: u64::MAX },
+        ]);
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].title, "a.com");
+        assert!(h[1].time <= now());
+        let many: Vec<Visit> = (0..HISTORY_MAX + 10).map(|i| Visit { url: format!("https://x/{i}"), title: "t".into(), time: i as u64 }).collect();
+        let kept = clean_history(many);
+        assert_eq!(kept.len(), HISTORY_MAX);
+        assert_eq!(kept[0].url, "https://x/10");
+
+        let z: HashMap<String, f64> =
+            [("A.com".to_string(), 1.5), ("ok.com".into(), 0.0), ("b c".into(), 2.0), ("d.com".into(), f64::NAN), ("e.com".into(), 1.0)].into();
+        let z = clean_zoom(z);
+        assert_eq!(z.get("a.com"), Some(&1.5));
+        assert_eq!(z.get("ok.com"), None);
+        assert_eq!(z.get("e.com"), None);
+        assert_eq!(z.len(), 1);
+    }
+
+    #[test]
+    fn saring_daftar() {
+        let rows = vec![("YouTube".to_string(), "https://youtube.com".to_string()), ("Rust".to_string(), "https://rust-lang.org".to_string())];
+        assert_eq!(filter_rows("", &rows), vec![0, 1]);
+        assert_eq!(filter_rows("you", &rows), vec![0]);
+        assert_eq!(filter_rows("LANG", &rows), vec![1]);
+        assert!(filter_rows("tidak ada", &rows).is_empty());
+    }
+
+    #[test]
+    fn ekspor_bookmark() {
+        let v = vec![Bookmark { url: "https://a.com/?x=1&y=2".into(), title: "A <b>".into() }, Bookmark { url: "https://b.com".into(), title: "B".into() }];
+        let h = netscape_bookmarks(&v);
+        assert!(h.starts_with("<!DOCTYPE NETSCAPE-Bookmark-file-1>"));
+        assert!(h.contains("<A HREF=\"https://a.com/?x=1&amp;y=2\">A &lt;b&gt;</A>"));
+        assert!(h.trim_end().ends_with("</DL><p>"));
+        assert_eq!(h.matches("<DT>").count(), 2);
+    }
+
+    #[test]
+    fn penyaring_cepat() {
+        assert_eq!(fuzzy("", "apa saja"), Some(0));
+        assert!(fuzzy("set", "Settings").unwrap() > fuzzy("set", "Bookmarks settings").unwrap());
+        assert_eq!(fuzzy("zzz", "abc"), None);
+        assert!(fuzzy("YTB", "youtube").is_some());
+        let rows = vec![
+            switch_row(0, "Tab", "YouTube", "youtube.com"),
+            switch_row(0, "Tab", "GitHub", "github.com"),
+            switch_row(4, "Perintah", "Pengaturan", "Ctrl+,"),
+            switch_row(2, "Riwayat", "Rust", "rust-lang.org"),
+        ];
+        assert_eq!(switch_filter(&rows, "").len(), 4);
+        assert_eq!(switch_filter(&rows, ">pen"), vec![2]);
+        assert_eq!(switch_filter(&rows, "@git"), vec![1]);
+        assert_eq!(switch_filter(&rows, "git").first(), Some(&1));
+        assert!(switch_filter(&rows, ">git").is_empty());
+        assert!(switch_filter(&rows, "qqq").is_empty());
+    }
+
+    #[test]
+    fn zoom_situs() {
+        assert_eq!(zoom_target(1.0, 0.1), 1.1);
+        assert_eq!(zoom_target(1.0, 0.0), 1.0);
+        assert_eq!(zoom_target(4.0, 0.5), 4.0);
+        assert_eq!(zoom_target(0.3, -0.5), 0.3);
+        assert_eq!(zoom_target(2.0, -0.1), 1.9);
+        let mut m = HashMap::new();
+        zoom_map_set(&mut m, "a.com", 1.25);
+        assert_eq!(m.get("a.com"), Some(&1.25));
+        zoom_map_set(&mut m, "a.com", 1.0);
+        assert!(m.is_empty());
+        zoom_map_set(&mut m, "b.com", 1.234);
+        assert_eq!(m.get("b.com"), Some(&1.23));
+        for i in 0..600 {
+            zoom_map_set(&mut m, &format!("{i}.com"), 1.5);
+        }
+        assert!(m.len() <= 500);
     }
 
     #[test]
