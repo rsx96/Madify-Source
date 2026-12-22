@@ -334,6 +334,7 @@ impl App {
     }
 
     /// Kartu baris pengaturan: ikon, judul, keterangan. `end` = batas kanan teks.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn row_card(&self, c: &Canvas, r: RECT, glyph: &str, title: &str, sub: &str, end: i32, g: f32) {
         let k = self.col();
         let s = |v: i32| self.s(v);
@@ -345,6 +346,7 @@ impl App {
         c.text(tr(sub), &RECT { left: l, top: cy, right: end - s(12), bottom: cy + s(20) }, &self.fonts.small, k.dim, LEFT);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn badge(&self, c: &Canvas, url: &str, title: &str, x: i32, y: i32, d: i32, icon: Option<&Rc<Image>>) {
         let r = rect(x, y, d, d);
         if let Some(i) = icon {
@@ -2299,7 +2301,7 @@ impl App {
                     return i as i32;
                 }
                 let b = self.ask_buttons(p);
-                (0..2).find(|i| hit(&b[*i as usize], x, y)).map_or(-1, |i| i as i32 + 3)
+                (0..2).find(|i| hit(&b[*i as usize], x, y)).map_or(-1, |i| i + 3)
             }
             Kind::Switcher { shown, .. } => {
                 let s = |v: i32| self.s(v);
@@ -2488,6 +2490,7 @@ impl App {
         let _ = unsafe { InvalidateRect(Some(self.menu), None, false) };
     }
 
+    #[allow(clippy::needless_range_loop)]
     pub fn paint_pop(&self, dc: HDC) {
         let Some(p) = &self.pop else { return };
         let buf = Surface::new(dc, p.w, p.h);

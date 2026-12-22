@@ -76,31 +76,19 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Bookmark {
     pub url: String,
     pub title: String,
 }
 
-impl Default for Bookmark {
-    fn default() -> Self {
-        Self { url: String::new(), title: String::new() }
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Visit {
     pub url: String,
     pub title: String,
     pub time: u64,
-}
-
-impl Default for Visit {
-    fn default() -> Self {
-        Self { url: String::new(), title: String::new(), time: 0 }
-    }
 }
 
 /// Satu tab yang disimpan untuk sesi: alamat, judul, dan apakah disematkan atau ikut grup warna.

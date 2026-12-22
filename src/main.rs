@@ -116,6 +116,9 @@ pub fn system_dark() -> bool {
 }
 
 /// Samakan bingkai jendela dengan tema aplikasi (warna judul: Windows 11 saja).
+///
+/// # Safety
+/// `hwnd` harus jendela milik thread ini yang masih hidup.
 pub unsafe fn frame_mode(hwnd: HWND, dark: bool, bar: u32) {
     let (on, cap) = (BOOL::from(dark), gfx::cr(bar));
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as *const _, 4);

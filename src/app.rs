@@ -837,6 +837,7 @@ fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
 }
 
 impl App {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(hwnd: HWND, edit: HWND, popup: HWND, menu: HWND, find_hwnd: HWND, toast: HWND, dir: PathBuf, private: bool, dpi: u32) -> Self {
         let mut notes: Vec<String> = Vec::new();
         let mut set: Settings = load_or(&dir, "pengaturan.json", &mut notes).unwrap_or_default();
@@ -1919,11 +1920,9 @@ impl App {
             }
             Ev::UrlEnter => {
                 let t = self.edit_text();
-                if !t.trim().is_empty() {
-                    if !self.typed_dns(&t) {
-                        let u = store::resolve(&t, self.set.engine);
-                        self.navigate(&u);
-                    }
+                if !t.trim().is_empty() && !self.typed_dns(&t) {
+                    let u = store::resolve(&t, self.set.engine);
+                    self.navigate(&u);
                 }
             }
             Ev::UrlEsc => {
