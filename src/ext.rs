@@ -151,7 +151,9 @@ impl App {
             ExtEv::Added(id, r) => {
                 let name = self.exts.iter().find(|e| e.id == id).map(|e| e.info.name.clone()).unwrap_or_default();
                 match r {
-                    Ok(true) => self.modals.push(Modal::Msg(trf("{} sudah terpasang. Muat ulang halaman yang sudah terbuka supaya ikut berjalan di sana.", &[&name]))),
+                    Ok(true) => {
+                        self.modals.push(Modal::Msg(trf("{} sudah terpasang. Muat ulang halaman yang sudah terbuka supaya ikut berjalan di sana.", &[&name])))
+                    }
                     Ok(false) => {}
                     Err(e) => {
                         self.exts.retain(|e| e.id != id);
@@ -258,12 +260,20 @@ impl App {
         let url = format!("chrome-extension://{id}/{page}");
         let env = self.env.clone().filter(|_| !e.info.popup.is_empty());
         let Some(env) = env else { return self.open_new(&url) };
-        let at = self.hits.iter().rev().find(|h| h.1 == Hit::Ext(0, PUZZLE)).or_else(|| self.hits.iter().rev().find(|h| h.1 == Hit::Menu)).map_or(RECT::default(), |h| h.0);
+        let at = self
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.1 == Hit::Ext(0, PUZZLE))
+            .or_else(|| self.hits.iter().rev().find(|h| h.1 == Hit::Menu))
+            .map_or(RECT::default(), |h| h.0);
         let mut p = POINT { x: at.right, y: at.bottom + self.s(6) };
         let (w, h) = (self.s(360), self.s(420));
         unsafe {
             let _ = ClientToScreen(self.hwnd, &mut p);
-            let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, crate::EXTWIN, None, WS_POPUP, p.x - w, p.y, w, h, Some(self.hwnd), None, None, None) else { return };
+            let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, crate::EXTWIN, None, WS_POPUP, p.x - w, p.y, w, h, Some(self.hwnd), None, None, None) else {
+                return;
+            };
             let round = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as *const _, 4);
             self.ext_pop = Some(ExtPop { hwnd, url, view: None, right: p.x, top: p.y });
@@ -379,7 +389,11 @@ impl App {
         self.pill(&c, rect(hero.right - s(168) - bw, y0 + s(33), bw, s(38)), "\u{E719}", "Chrome Web Store", Hit::Ext(0, SHOP), false);
         let y1 = y0 + s(120);
         if list.is_empty() {
-            let m = if self.private { "Ekstensi tidak berjalan di jendela privat." } else { "Belum ada ekstensi. Buka Chrome Web Store, pilih satu, lalu klik Pasang di Madify." };
+            let m = if self.private {
+                "Ekstensi tidak berjalan di jendela privat."
+            } else {
+                "Belum ada ekstensi. Buka Chrome Web Store, pilih satu, lalu klik Pasang di Madify."
+            };
             self.empty(&c, rect(x, y1, w, s(160)), "\u{EA86}", tr(m));
         }
         for (at, i) in list.into_iter().enumerate() {

@@ -86,15 +86,34 @@ enum Kind {
     /// Teks, label tombol utama, aksi, dan apakah ada tombol Batal.
     Ask(String, &'static str, Option<Ev>, bool),
     /// Dialog tambah bookmark manual, dengan dua kotak isian.
-    AddMark { title: HWND, url: HWND },
+    AddMark {
+        title: HWND,
+        url: HWND,
+    },
     /// Dialog ganti nama grup tab, dengan satu kotak isian.
-    Rename { edit: HWND, group: u8 },
+    Rename {
+        edit: HWND,
+        group: u8,
+    },
     /// Panel shields satu situs.
-    Shield { host: String, count: u64, on: bool },
+    Shield {
+        host: String,
+        count: u64,
+        on: bool,
+    },
     /// Pilih data yang akan dihapus: riwayat, cookie dan data situs, cache.
-    ClearData { hist: bool, cookie: bool, cache: bool },
+    ClearData {
+        hist: bool,
+        cookie: bool,
+        cache: bool,
+    },
     /// Palet pencarian cepat dengan kotak isian dan baris hasil.
-    Switcher { edit: HWND, rows: Vec<SwitchRow>, shown: Vec<usize>, sel: i32 },
+    Switcher {
+        edit: HWND,
+        rows: Vec<SwitchRow>,
+        shown: Vec<usize>,
+        sel: i32,
+    },
 }
 
 pub struct Pop {
@@ -181,7 +200,11 @@ impl App {
 
     /// Lebar toolbar. Dengan tab vertikal, tombol jendela dan celah untuk menggeser ikut di baris ini.
     fn bar_w(&self, w: i32) -> i32 {
-        if self.set.side_tabs { w - self.s(138 + 32) } else { w }
+        if self.set.side_tabs {
+            w - self.s(138 + 32)
+        } else {
+            w
+        }
     }
 
     pub(super) fn omni_rect(&self, w: i32) -> RECT {
@@ -434,14 +457,22 @@ impl App {
             let b = rect(close.left - s(8) - bw, r.top + s(9), bw, s(36));
             self.pill(&c, b, "\u{E896}", label, Hit::Upgrade, !self.fetching);
             let l = r.left + s(62);
-            c.text(&trf("Madify {} sudah tersedia", &[&v]), &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) }, &self.fonts.bold, k.text, LEFT);
+            c.text(
+                &trf("Madify {} sudah tersedia", &[&v]),
+                &RECT { left: l, top: r.top + s(8), right: b.left - s(10), bottom: r.top + s(29) },
+                &self.fonts.bold,
+                k.text,
+                LEFT,
+            );
             let sub = tr("Madify dibuka ulang setelah diperbarui, tab kamu tetap ada");
             c.text(sub, &RECT { left: l, top: r.top + s(28), right: b.left - s(10), bottom: r.top + s(47) }, &self.fonts.small, k.dim, LEFT);
         }
 
         // tombol jendela
         let zoomed = unsafe { IsZoomed(self.hwnd) }.as_bool();
-        for (i, (g, hit)) in [("\u{E8BB}", Hit::Close), (if zoomed || self.full() { "\u{E923}" } else { "\u{E922}" }, Hit::Max), ("\u{E921}", Hit::Min)].into_iter().enumerate() {
+        for (i, (g, hit)) in
+            [("\u{E8BB}", Hit::Close), (if zoomed || self.full() { "\u{E923}" } else { "\u{E922}" }, Hit::Max), ("\u{E921}", Hit::Min)].into_iter().enumerate()
+        {
             let r = rect(w - s(46) * (i as i32 + 1), 0, s(46), s(36));
             let v = self.glow(hit);
             if v > 0.0 {
@@ -454,7 +485,10 @@ impl App {
         if !self.set.side_tabs {
             let avail = w - s(10 + 44 + 138 + 24);
             let pin_w = s(44);
-            enum Slot { Head(u8), Tab(usize) }
+            enum Slot {
+                Head(u8),
+                Tab(usize),
+            }
             let mut slots: Vec<Slot> = Vec::new();
             let (mut headw, mut vis, mut prev) = (0, 0, 0u8);
             for i in 0..self.tabs.len() {
@@ -741,7 +775,13 @@ impl App {
             right -= s(24);
         }
         if right > x + s(12) {
-            let fg = if on { k.text } else if sleeping { lerp(k.bar, k.dim, 0.6) } else { lerp(k.dim, k.text, v) };
+            let fg = if on {
+                k.text
+            } else if sleeping {
+                lerp(k.bar, k.dim, 0.6)
+            } else {
+                lerp(k.dim, k.text, v)
+            };
             c.text(t.label(), &RECT { left: x, top: r.top, right, bottom: r.bottom - s(1) }, &self.fonts.ui, fg, LEFT);
         }
     }
@@ -755,7 +795,10 @@ impl App {
         let base = if self.private { lerp(k.bar, 0x4a2a86, 0.45) } else { k.bar };
         c.fill(&rect(0, 0, buf.w, buf.h), base);
         let (w, step, top) = (buf.w - s(16), s(37), s(46));
-        enum Slot { Head(u8), Tab(usize) }
+        enum Slot {
+            Head(u8),
+            Tab(usize),
+        }
         let mut slots: Vec<Slot> = Vec::new();
         let mut prev = 0u8;
         for i in 0..self.tabs.len() {
@@ -792,7 +835,10 @@ impl App {
         c.fill(&rect(0, 0, buf.w, top), base);
         let r = rect(s(8), s(6), w, s(33));
         let real = RECT { top: r.top + dy, bottom: r.bottom + dy, ..r };
-        self.hits.iter_mut().filter(|(_, h)| matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabAudio(_) | Hit::Group(_))).for_each(|(r, _)| r.top = r.top.max(dy + top));
+        self.hits
+            .iter_mut()
+            .filter(|(_, h)| matches!(h, Hit::Tab(_) | Hit::TabClose(_) | Hit::TabAudio(_) | Hit::Group(_)))
+            .for_each(|(r, _)| r.top = r.top.max(dy + top));
         let g = self.glow(Hit::NewTab);
         c.round(&r, s(11), op(lerp(lerp(k.field, base, 0.35), k.hover, g)));
         let wide = w > s(100);
@@ -1053,8 +1099,20 @@ impl App {
                 let asleep = self.tabs.iter().filter(|t| t.view.as_ref().is_some_and(|v| v.suspended)).count();
                 let unloaded = self.tabs.iter().filter(|t| t.page == Page::Web && t.view.is_none()).count();
                 let own = self.mem.first().map_or(0.0, |m| m.1 as f64 / 1048576.0);
-                c.text(&trf("Aplikasi Madify {} MB, sisanya mesin web", &[&format!("{own:.1}")]), &rect(x + s(140), y + s(64), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
-                c.text(&trf("{} tab tidur  ·  {} tab belum dimuat", &[&asleep, &unloaded]), &rect(x + s(140), y + s(86), w - s(320), s(22)), &self.fonts.ui, k.dim, LEFT);
+                c.text(
+                    &trf("Aplikasi Madify {} MB, sisanya mesin web", &[&format!("{own:.1}")]),
+                    &rect(x + s(140), y + s(64), w - s(320), s(22)),
+                    &self.fonts.ui,
+                    k.dim,
+                    LEFT,
+                );
+                c.text(
+                    &trf("{} tab tidur  ·  {} tab belum dimuat", &[&asleep, &unloaded]),
+                    &rect(x + s(140), y + s(86), w - s(320), s(22)),
+                    &self.fonts.ui,
+                    k.dim,
+                    LEFT,
+                );
                 self.pill(&c, rect(right - s(132), y + s(48), s(132), s(38)), "\u{E950}", "Rincian", Hit::Set(BUTTON, 2), false);
                 y = card.bottom + gap;
                 self.limit_row(&c, row(y));
@@ -1076,7 +1134,16 @@ impl App {
                 let n = engine::BLOCK_COUNT.get();
                 self.toggle_row(&c, row(y), "\u{EA18}", "Blokir iklan dan pelacak", &trf("{} permintaan diblokir sejak Madify dibuka", &[&n]), 0);
                 y += rh + gap;
-                self.button_row(&c, row(y), "\u{E81C}", "Riwayat", &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]), "Hapus riwayat", 0, false);
+                self.button_row(
+                    &c,
+                    row(y),
+                    "\u{E81C}",
+                    "Riwayat",
+                    &trf("{} halaman tersimpan di komputer ini", &[&self.history.len()]),
+                    "Hapus riwayat",
+                    0,
+                    false,
+                );
                 y += rh + gap;
                 self.button_row(&c, row(y), "\u{E894}", "Cookie, cache, dan data situs", "Kamu akan keluar dari semua akun di Madify", "Hapus data", 1, false);
                 y += rh + gap;
@@ -1094,7 +1161,16 @@ impl App {
                 }
             }
             4 => {
-                self.pick_row(&c, row(y), "\u{F2B7}", "Bahasa", "Bahasa halaman web ikut berubah setelah Madify dibuka ulang", &lang::LANGS.map(|l| l.0), self.set.lang, LANG);
+                self.pick_row(
+                    &c,
+                    row(y),
+                    "\u{F2B7}",
+                    "Bahasa",
+                    "Bahasa halaman web ikut berubah setelah Madify dibuka ulang",
+                    &lang::LANGS.map(|l| l.0),
+                    self.set.lang,
+                    LANG,
+                );
                 y += rh + gap;
                 self.pick_row(&c, row(y), "\u{E721}", "Mesin pencari", "Dipakai saat ketikan bukan alamat", &ENGINES.map(|e| e.0), self.set.engine, ENGINE);
                 y += rh + gap;
@@ -1218,9 +1294,7 @@ impl App {
     /// Gambar kecil semua tema, dibuat ulang bila ukurannya berubah.
     pub(super) fn make_thumbs(&mut self, dc: HDC, w: i32, h: i32) {
         if self.thumbs.first().is_none_or(|t| t.w != w || t.h != h) {
-            self.thumbs = (0..scene::NAMES.len())
-                .map(|i| Surface::from_pixels(dc, &scene::render(i, 0.5, 3, w as usize, h as usize), w, h))
-                .collect();
+            self.thumbs = (0..scene::NAMES.len()).map(|i| Surface::from_pixels(dc, &scene::render(i, 0.5, 3, w as usize, h as usize), w, h)).collect();
         }
     }
 
@@ -1257,7 +1331,13 @@ impl App {
             c.ring(&inset(&r, -s(2)), s(16), s(2), a | ga & 0xffffff, a | gb & 0xffffff);
         }
         let name = if last { "Gambar sendiri" } else { scene::NAMES[i] };
-        c.text(tr(name), &rect(r.left + s(4), r.bottom + s(5), r.right - r.left - s(8), s(24)), &self.fonts.semi, if on { ac } else { lerp(k.dim, k.text, g) }, LEFT);
+        c.text(
+            tr(name),
+            &rect(r.left + s(4), r.bottom + s(5), r.right - r.left - s(8), s(24)),
+            &self.fonts.semi,
+            if on { ac } else { lerp(k.dim, k.text, g) },
+            LEFT,
+        );
         self.hits.push((RECT { bottom: r.bottom + s(28), ..r }, hit));
     }
 
@@ -1288,7 +1368,13 @@ impl App {
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
         let n = THEMES.len() as i32;
-        let cols = if w >= s(700) { 6 } else if w >= s(460) { 4 } else { 3 };
+        let cols = if w >= s(700) {
+            6
+        } else if w >= s(460) {
+            4
+        } else {
+            3
+        };
         let tw = (w - s(36) - (cols - 1) * s(12)) / cols;
         let th = s(72);
         let h = s(60) + (n + cols - 1) / cols * (th + s(32)) + s(4);
@@ -1340,7 +1426,8 @@ impl App {
             self.typed = true;
             unsafe {
                 let _ = SetFocus(Some(self.edit));
-                SendMessageW(self.edit, 0x00B1, Some(WPARAM(99)), Some(LPARAM(99))); // EM_SETSEL: kursor di ujung
+                SendMessageW(self.edit, 0x00B1, Some(WPARAM(99)), Some(LPARAM(99)));
+                // EM_SETSEL: kursor di ujung
             }
             return;
         }
@@ -1384,12 +1471,25 @@ impl App {
             } else {
                 self.card(c, &r, g);
             }
-            let glyph = match i { 0 => "\u{E7F8}", 3 => "\u{EA18}", 4 => "\u{E733}", 6 => "\u{E716}", 7 => "\u{E70F}", _ => "\u{E774}" };
+            let glyph = match i {
+                0 => "\u{E7F8}",
+                3 => "\u{EA18}",
+                4 => "\u{E733}",
+                6 => "\u{E716}",
+                7 => "\u{E70F}",
+                _ => "\u{E774}",
+            };
             self.chip(c, r.left + s(14), r.top + s(30), s(34), glyph);
             if on {
                 c.text("\u{E73E}", &rect(r.right - s(38), r.top + s(16), s(28), s(28)), &self.fonts.icon, self.ac(), CENTER);
             }
-            let sub = if i + 1 < DNS.len() { tr(d.1) } else if self.set.dns_own.is_empty() { tr("Server DoH pilihanmu") } else { host_of(&self.set.dns_own) };
+            let sub = if i + 1 < DNS.len() {
+                tr(d.1)
+            } else if self.set.dns_own.is_empty() {
+                tr("Server DoH pilihanmu")
+            } else {
+                host_of(&self.set.dns_own)
+            };
             c.text(tr(d.0), &rect(r.left + s(16), r.top + s(50), tw - s(28), s(24)), &self.fonts.bold, k.text, LEFT);
             c.text(sub, &rect(r.left + s(16), r.top + s(72), tw - s(28), s(20)), &self.fonts.small, k.dim, LEFT);
             self.hits.push((r, hit));
@@ -1741,10 +1841,22 @@ impl App {
                         let color = self.groups.get(cur as usize - 1).map_or(0, |g| g.color);
                         v.push(sep());
                         v.push(item("\u{E8AC}", "Ganti nama grup", "", Some(Ev::RenameGroup(cur))));
-                        v.push(item(if collapsed { "\u{E710}" } else { "\u{E738}" }, if collapsed { "Buka grup" } else { "Lipat grup" }, "", Some(Ev::Collapse(cur))));
+                        v.push(item(
+                            if collapsed { "\u{E710}" } else { "\u{E738}" },
+                            if collapsed { "Buka grup" } else { "Lipat grup" },
+                            "",
+                            Some(Ev::Collapse(cur)),
+                        ));
                         for (n, name) in ["Merah", "Oranye", "Kuning", "Hijau", "Biru", "Ungu"].iter().enumerate() {
                             let c = n as u8 + 1;
-                            v.push(Item { look: Look::Row, glyph: "\u{EA3B}", text: tr(name).to_string(), key: "", on: color == c, ev: Some(Ev::Recolor(cur, c)) });
+                            v.push(Item {
+                                look: Look::Row,
+                                glyph: "\u{EA3B}",
+                                text: tr(name).to_string(),
+                                key: "",
+                                on: color == c,
+                                ev: Some(Ev::Recolor(cur, c)),
+                            });
                         }
                         v.push(sep());
                         v.push(item("\u{E711}", "Keluarkan dari grup", "", Some(Ev::Group(id, 0))));
@@ -1771,7 +1883,14 @@ impl App {
                         })
                         .collect();
                     v.push(sep());
-                    v.push(Item { look: Look::Row, glyph: "\u{E8B9}", text: tr("Pilih gambar sendiri").into(), key: "", on: cur.starts_with("file:"), ev: Some(Ev::PickImage) });
+                    v.push(Item {
+                        look: Look::Row,
+                        glyph: "\u{E8B9}",
+                        text: tr("Pilih gambar sendiri").into(),
+                        key: "",
+                        on: cur.starts_with("file:"),
+                        ev: Some(Ev::PickImage),
+                    });
                     v.push(item("\u{E713}", "Pengaturan tampilan", "", Some(Ev::Section(0))));
                     self.open_menu(v, 250, 5, Some(Hit::Wall));
                 }
@@ -1796,15 +1915,22 @@ impl App {
                     let Some(url) = url else { continue };
                     let del = if page == Page::Bookmarks { Ev::DelBookmark(i) } else { Ev::DelHistory(i) };
                     let name = if page == Page::Bookmarks { "Hapus bookmark" } else { "Hapus dari riwayat" };
-                    let v = vec![
-                        item("\u{E8A7}", "Buka di tab baru", "", Some(Ev::Go(url))),
-                        sep(),
-                        item("\u{E74D}", name, "", Some(del)),
-                    ];
+                    let v = vec![item("\u{E8A7}", "Buka di tab baru", "", Some(Ev::Go(url))), sep(), item("\u{E74D}", name, "", Some(del))];
                     self.open_menu(v, 240, 8, None);
                 }
                 Modal::ExtMenu => {
-                    let mut v: Vec<Item> = self.ext_items().into_iter().map(|(id, name, on)| Item { look: Look::Row, glyph: "\u{EA86}", text: name, key: if on { "" } else { "Off" }, on: false, ev: Some(Ev::Ext(ExtEv::Open(id))) }).collect();
+                    let mut v: Vec<Item> = self
+                        .ext_items()
+                        .into_iter()
+                        .map(|(id, name, on)| Item {
+                            look: Look::Row,
+                            glyph: "\u{EA86}",
+                            text: name,
+                            key: if on { "" } else { "Off" },
+                            on: false,
+                            ev: Some(Ev::Ext(ExtEv::Open(id))),
+                        })
+                        .collect();
                     v.push(sep());
                     v.push(cmd("\u{E713}", "Kelola ekstensi", "", Cmd::Extensions));
                     self.open_menu(v, 280, 7, Some(Hit::Ext(0, super::ext::PUZZLE)));
@@ -1870,14 +1996,24 @@ impl App {
         let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.menu, GWLP_HINSTANCE) } as *mut _);
         let edit = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("EDIT"), None,
+                WINDOW_EX_STYLE(0),
+                w!("EDIT"),
+                None,
                 WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                self.s(46), self.s(14), w - self.s(60), self.s(26),
-                Some(self.menu), Some(HMENU(3 as _)), Some(inst), None,
+                self.s(46),
+                self.s(14),
+                w - self.s(60),
+                self.s(26),
+                Some(self.menu),
+                Some(HMENU(3 as _)),
+                Some(inst),
+                None,
             )
         }
         .unwrap_or_default();
-        unsafe { let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+        unsafe {
+            let _ = SendMessageW(edit, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+        }
         crate::input::attach(edit, crate::input::Role::Switch);
         let shown = switch_filter(&rows, "");
         self.show_pop(Pop { kind: Kind::Switcher { edit, rows, shown, sel: 0 }, sel: 0, tag: 0, w, h }, p);
@@ -2010,16 +2146,27 @@ impl App {
         let mk = |y: i32| -> HWND {
             unsafe {
                 CreateWindowExW(
-                    WINDOW_EX_STYLE(0), w!("EDIT"), None,
+                    WINDOW_EX_STYLE(0),
+                    w!("EDIT"),
+                    None,
                     WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                    self.s(20), y, w - self.s(40), self.s(30),
-                    Some(self.menu), None, Some(inst), None,
-                ).unwrap_or_default()
+                    self.s(20),
+                    y,
+                    w - self.s(40),
+                    self.s(30),
+                    Some(self.menu),
+                    None,
+                    Some(inst),
+                    None,
+                )
+                .unwrap_or_default()
             }
         };
         let (title, url) = (mk(self.s(50)), mk(self.s(120)));
         for e in [title, url] {
-            unsafe { SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+            unsafe {
+                SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+            }
             crate::input::attach(e, crate::input::Role::Dialog);
         }
         self.show_pop(Pop { kind: Kind::AddMark { title, url }, sel: 1, tag: 0, w, h }, p);
@@ -2036,11 +2183,20 @@ impl App {
         let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.menu, GWLP_HINSTANCE) } as *mut _);
         let edit = unsafe {
             CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("EDIT"), None,
+                WINDOW_EX_STYLE(0),
+                w!("EDIT"),
+                None,
                 WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                self.s(20), self.s(50), w - self.s(40), self.s(30),
-                Some(self.menu), None, Some(inst), None,
-            ).unwrap_or_default()
+                self.s(20),
+                self.s(50),
+                w - self.s(40),
+                self.s(30),
+                Some(self.menu),
+                None,
+                Some(inst),
+                None,
+            )
+            .unwrap_or_default()
         };
         let hs = HSTRING::from(name);
         crate::input::attach(edit, crate::input::Role::Dialog);
@@ -2362,7 +2518,13 @@ impl App {
                             }
                             let who = self.account.as_ref().map_or("Madify", |a| &a.name);
                             c.text(who, &rect(r.left + s(68), r.top + s(10), s(200), s(26)), &self.fonts.title, 0xffffff, LEFT);
-                            c.text(&it.text, &RECT { left: r.left + s(68), top: r.top + s(35), right: r.right - s(8), bottom: r.top + s(55) }, &self.fonts.small, 0xffffff, LEFT);
+                            c.text(
+                                &it.text,
+                                &RECT { left: r.left + s(68), top: r.top + s(35), right: r.right - s(8), bottom: r.top + s(55) },
+                                &self.fonts.small,
+                                0xffffff,
+                                LEFT,
+                            );
                             continue;
                         }
                         Look::Tile => {
@@ -2385,7 +2547,13 @@ impl App {
                             if it.text.is_empty() || on {
                                 c.round(&r, s(15), op(if on { k.hover } else { lerp(k.field, k.hover, 0.45) }));
                             }
-                            let fg = if !live { lerp(k.bar, k.dim, 0.5) } else if on { self.ac() } else { k.text };
+                            let fg = if !live {
+                                lerp(k.bar, k.dim, 0.5)
+                            } else if on {
+                                self.ac()
+                            } else {
+                                k.text
+                            };
                             if it.text.is_empty() {
                                 c.text(it.glyph, &r, &self.fonts.icon, fg, CENTER);
                             } else {
@@ -2417,7 +2585,17 @@ impl App {
                         c.round2(&g, s(9), al | ta, al | tb);
                     }
                     let tint = lerp(ta, tb, if self.dark { 0.7 } else { 0.15 });
-                    let fg = if main { if on { 0xffffff } else { tint } } else if on || it.on { self.ac() } else { k.dim };
+                    let fg = if main {
+                        if on {
+                            0xffffff
+                        } else {
+                            tint
+                        }
+                    } else if on || it.on {
+                        self.ac()
+                    } else {
+                        k.dim
+                    };
                     c.text(it.glyph, &g, &self.fonts.icon, fg, CENTER);
                     let kw = if it.key.is_empty() { s(12) } else { c.text_width(it.key, &self.fonts.small) + s(18) };
                     c.text(&it.text, &RECT { left: r.left + s(44), top: r.top, right: r.right - kw, bottom: r.bottom }, &self.fonts.ui, k.text, LEFT);
@@ -2517,7 +2695,15 @@ impl App {
                     } else {
                         c.round(&b[i], s(19), op(k.hover));
                     }
-                    let fg = if i == 1 { if any { 0xffffff } else { k.dim } } else { k.text };
+                    let fg = if i == 1 {
+                        if any {
+                            0xffffff
+                        } else {
+                            k.dim
+                        }
+                    } else {
+                        k.text
+                    };
                     c.text(if i == 1 { tr("Hapus data") } else { tr("Batal") }, &b[i], &self.fonts.semi, fg, CENTER);
                 }
             }
@@ -2536,8 +2722,20 @@ impl App {
                     let g = rect(r.left + s(8), r.top + s(7), s(28), s(28));
                     c.round(&g, s(8), op(k.hover));
                     c.text(row.glyph, &g, &self.fonts.icon, if on { self.ac() } else { k.dim }, CENTER);
-                    c.text(&row.title, &RECT { left: r.left + s(46), top: r.top + s(3), right: r.right - s(90), bottom: r.top + s(22) }, &self.fonts.ui, k.text, LEFT);
-                    c.text(&row.sub, &RECT { left: r.left + s(46), top: r.top + s(20), right: r.right - s(12), bottom: r.bottom }, &self.fonts.small, k.dim, LEFT);
+                    c.text(
+                        &row.title,
+                        &RECT { left: r.left + s(46), top: r.top + s(3), right: r.right - s(90), bottom: r.top + s(22) },
+                        &self.fonts.ui,
+                        k.text,
+                        LEFT,
+                    );
+                    c.text(
+                        &row.sub,
+                        &RECT { left: r.left + s(46), top: r.top + s(20), right: r.right - s(12), bottom: r.bottom },
+                        &self.fonts.small,
+                        k.dim,
+                        LEFT,
+                    );
                     c.text(tr(row.group), &RECT { right: r.right - s(10), ..r }, &self.fonts.tiny, k.dim, RIGHT);
                 }
             }

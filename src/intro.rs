@@ -53,9 +53,8 @@ impl App {
 
     pub(super) fn login(&mut self) {
         let Some(cfg) = google::config(&self.dir) else {
-            self.modals.push(Modal::Msg(
-                tr("Login Google butuh berkas google.json dari Google Cloud di samping Madify.exe. Langkahnya ada di README.md.").into(),
-            ));
+            self.modals
+                .push(Modal::Msg(tr("Login Google butuh berkas google.json dari Google Cloud di samping Madify.exe. Langkahnya ada di README.md.").into()));
             return;
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -115,9 +114,9 @@ impl App {
         self.avatar(c, &rect(r.left + s(20), r.top + s(20), s(64), s(64)));
         let (title, sub, label, hit, main) = match (&self.account, &self.login) {
             (Some(a), _) => (a.name.clone(), a.email.clone(), "Keluar dari akun", Hit::Logout, false),
-            (None, Some(_)) => (
-                tr("Menunggu di browser…").to_string(), tr("Selesaikan login di browser yang baru terbuka").to_string(), "Batal", Hit::Logout, false,
-            ),
+            (None, Some(_)) => {
+                (tr("Menunggu di browser…").to_string(), tr("Selesaikan login di browser yang baru terbuka").to_string(), "Batal", Hit::Logout, false)
+            }
             _ => {
                 let ready = google::config(&self.dir).is_some();
                 let sub = if ready { tr("Nama dan foto profilmu tampil di Madify") } else { tr("Login Google belum aktif: berkas google.json belum ada") };
@@ -171,7 +170,11 @@ impl App {
         let all = rect(0, 0, w, h);
         c.fill(&all, 0x120a1c);
         if let Some((_, sf)) = &self.wall {
-            if sf.w == w && sf.h == h { sf.copy_to(buf.dc, 0, 0) } else { sf.stretch_to(buf.dc, 0, 0, w, h) }
+            if sf.w == w && sf.h == h {
+                sf.copy_to(buf.dc, 0, 0)
+            } else {
+                sf.stretch_to(buf.dc, 0, 0, w, h)
+            }
         }
         let dpi = self.dpi;
         let s = move |v: i32| v * dpi / 96;
@@ -188,7 +191,11 @@ impl App {
                 let dw = if on { s(26) } else { s(8) };
                 let x = w / 2 - s(31) + n * s(18) + if n + 1 > step as i32 { s(18) } else { 0 };
                 let r = rect(x, h - s(34), dw, s(8));
-                if on { c.round2(&r, s(4), ga, gb) } else { c.round(&r, s(4), 0x66ffffff) }
+                if on {
+                    c.round2(&r, s(4), ga, gb)
+                } else {
+                    c.round(&r, s(4), 0x66ffffff)
+                }
             }
         }
         // tombol jendela tetap ada

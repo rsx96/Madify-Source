@@ -34,7 +34,8 @@ fn unduh_dan_cocokkan_sidik() {
         format!(r#"{{"tag_name":"v9.1.0","assets":[{{"name":"Madify-Setup.exe","browser_download_url":"{url}","digest":"sha256:{sha}"}}]}}"#)
     };
     let setup = format!("{base}setup");
-    let pages = [json(&good, &setup), json(&"0".repeat(64), &setup), json(&good, "http://lain.test/setup"), json(&good, &format!("{base}setup2")), json("abc", &setup)];
+    let pages =
+        [json(&good, &setup), json(&"0".repeat(64), &setup), json(&good, "http://lain.test/setup"), json(&good, &format!("{base}setup2")), json("abc", &setup)];
     let redirect = format!("Location: {setup}\r\n");
     std::thread::spawn(move || {
         for c in srv.incoming() {
@@ -43,7 +44,9 @@ fn unduh_dan_cocokkan_sidik() {
             let n = c.read(&mut b).unwrap();
             let req = String::from_utf8_lossy(&b[..n]).into_owned();
             match req.split(' ').nth(1).unwrap() {
-                "/setup" => write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), String::from_utf8_lossy(body)).unwrap(),
+                "/setup" => {
+                    write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), String::from_utf8_lossy(body)).unwrap()
+                }
                 "/setup2" => write!(c, "HTTP/1.1 302 Found\r\n{redirect}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap(),
                 p => {
                     let body = &pages[p[1..].parse::<usize>().unwrap()];

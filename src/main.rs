@@ -144,29 +144,54 @@ unsafe fn run(dir: PathBuf, private: bool, url: Option<String>, tag: &HSTRING) -
 
     let dpi = GetDpiForSystem() as i32;
     let hwnd = CreateWindowExW(
-        WINDOW_EX_STYLE(0), CLASS, w!("Madify"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1200 * dpi / 96, 780 * dpi / 96, None, None, Some(inst), None,
+        WINDOW_EX_STYLE(0),
+        CLASS,
+        w!("Madify"),
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT,
+        CW_USEDEFAULT,
+        1200 * dpi / 96,
+        780 * dpi / 96,
+        None,
+        None,
+        Some(inst),
+        None,
     )?;
     MAIN.set(hwnd);
     if !private {
         let _ = SetPropW(hwnd, tag, Some(HANDLE(1 as _)));
     }
     let edit = CreateWindowExW(
-        WINDOW_EX_STYLE(0), w!("EDIT"), None, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-        0, 0, 10, 10, Some(hwnd), Some(HMENU(1 as _)), Some(inst), None,
+        WINDOW_EX_STYLE(0),
+        w!("EDIT"),
+        None,
+        WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
+        0,
+        0,
+        10,
+        10,
+        Some(hwnd),
+        Some(HMENU(1 as _)),
+        Some(inst),
+        None,
     )?;
     input::attach(edit, input::Role::Address);
-    let popup = CreateWindowExW(
-        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, POPUP, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
-    )?;
-    let menu = CreateWindowExW(
-        WS_EX_TOOLWINDOW, MENU, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
-    )?;
-    let find = CreateWindowExW(
-        WS_EX_TOOLWINDOW, FIND, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
-    )?;
+    let popup = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, POPUP, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None)?;
+    let menu = CreateWindowExW(WS_EX_TOOLWINDOW, MENU, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None)?;
+    let find = CreateWindowExW(WS_EX_TOOLWINDOW, FIND, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None)?;
     let toast = CreateWindowExW(
-        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST, TOAST, None, WS_POPUP, 0, 0, 10, 10, Some(hwnd), None, Some(inst), None,
+        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        TOAST,
+        None,
+        WS_POPUP,
+        0,
+        0,
+        10,
+        10,
+        Some(hwnd),
+        None,
+        Some(inst),
+        None,
     )?;
     let round = DWMWCP_ROUND;
     for w in [popup, menu, find] {
@@ -258,7 +283,13 @@ unsafe fn hit_test(hwnd: HWND, lp: LPARAM) -> u32 {
     let _ = GetClientRect(hwnd, &mut r);
     let edge = frame_px(hwnd);
     if at != 0 && y < edge * 2 / 3 && !IsZoomed(hwnd).as_bool() {
-        return if x < edge * 2 { HTTOPLEFT } else if x > r.right - edge * 2 { HTTOPRIGHT } else { HTTOP };
+        return if x < edge * 2 {
+            HTTOPLEFT
+        } else if x > r.right - edge * 2 {
+            HTTOPRIGHT
+        } else {
+            HTTOP
+        };
     }
     match at {
         1 => HTCAPTION,
@@ -328,9 +359,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             return if r.0 as u32 == HTCLIENT { LRESULT(hit_test(hwnd, lp) as isize) } else { r };
         }
         WM_NCMOUSEMOVE => {
-            let mut t = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0,
-            };
+            let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE | TME_NONCLIENT, hwndTrack: hwnd, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
             let (x, y) = client_xy(hwnd, lp);
             dispatch(Ev::MouseMove(x, y, false));
@@ -367,9 +396,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             dispatch(Ev::MouseDown(x, y, 2));
         }
         WM_MOUSEMOVE => {
-            let mut t = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0,
-            };
+            let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             let _ = TrackMouseEvent(&mut t);
             let (x, y) = xy(lp);
             dispatch(Ev::MouseMove(x, y, wp.0 & 1 != 0));
@@ -383,9 +410,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_DPICHANGED => {
             let r = *(lp.0 as *const RECT);
             dispatch(Ev::Dpi(wp.0 as u32 & 0xffff));
-            let _ = SetWindowPos(
-                hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         WM_GETMINMAXINFO => {
             let d = GetDpiForWindow(hwnd).max(96) as i32;

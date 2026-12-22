@@ -7,9 +7,9 @@ use crate::engine::{self, Env, View};
 use crate::gfx::*;
 use crate::google::Account;
 use crate::lang::{self, tr, trf};
-use crate::update;
 use crate::scene;
 use crate::store::{self, *};
+use crate::update;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -21,7 +21,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows::Win32::UI::Controls::{EM_SETSEL, SetWindowTheme};
+use windows::Win32::UI::Controls::{SetWindowTheme, EM_SETSEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -61,10 +61,42 @@ type Painted = (String, i32, i32, Vec<u32>);
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Cmd {
-    NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
-    Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
-    ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader, DevTools, Find, FindNext, FindPrev, Switcher,
+    NewTab,
+    CloseTab,
+    Reopen,
+    NextTab,
+    PrevTab,
+    TabN(usize),
+    FocusUrl,
+    Reload,
+    Back,
+    Forward,
+    Home,
+    Star,
+    History,
+    Bookmarks,
+    Downloads,
+    Settings,
+    Memory,
+    Private,
+    ToggleBar,
+    Fullscreen,
+    Print,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Quit,
+    Burn,
+    Unfull,
+    Pip,
+    SideTabs,
+    Extensions,
+    Reader,
+    DevTools,
+    Find,
+    FindNext,
+    FindPrev,
+    Switcher,
 }
 
 pub enum ExtEv {
@@ -217,15 +249,55 @@ pub enum Modal {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Hit {
-    Tab(u64), TabClose(u64), TabAudio(u64), NewTab, Back, Forward, Reload, Home, Star, Menu, Omni,
-    Mark(usize), Wall, Row(usize), RowDel(usize), ClearHistory, AddMark,
+    Tab(u64),
+    TabClose(u64),
+    TabAudio(u64),
+    NewTab,
+    Back,
+    Forward,
+    Reload,
+    Home,
+    Star,
+    Menu,
+    Omni,
+    Mark(usize),
+    Wall,
+    Row(usize),
+    RowDel(usize),
+    ClearHistory,
+    AddMark,
     ShieldAllow(usize),
-    Close, Max, Min, Meter, Burn, Shield, Nav(usize), Set(u8, u8), Group(u8),
-    Downloads, PickDns, Upgrade, NoNews, Dl(usize, u8), Ext(usize, u8), Intro(u8), Login, Logout,
+    Close,
+    Max,
+    Min,
+    Meter,
+    Burn,
+    Shield,
+    Nav(usize),
+    Set(u8, u8),
+    Group(u8),
+    Downloads,
+    PickDns,
+    Upgrade,
+    NoNews,
+    Dl(usize, u8),
+    Ext(usize, u8),
+    Intro(u8),
+    Login,
+    Logout,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Page { Web, Home, History, Bookmarks, Settings, Memory, Downloads, Extensions }
+enum Page {
+    Web,
+    Home,
+    History,
+    Bookmarks,
+    Settings,
+    Memory,
+    Downloads,
+    Extensions,
+}
 
 impl Page {
     const INTERNAL: [(Page, &'static str, &'static str); 7] = [
@@ -307,7 +379,14 @@ impl Tab {
 }
 
 #[derive(Clone, Copy)]
-struct Colors { bar: u32, field: u32, text: u32, dim: u32, hover: u32, page: u32 }
+struct Colors {
+    bar: u32,
+    field: u32,
+    text: u32,
+    dim: u32,
+    hover: u32,
+    page: u32,
+}
 
 /// Warna bar, kartu, dan latar untuk satu tema: dasar netral yang dicampur warna khas temanya.
 /// Mode terang sengaja abu-abu lembut, bukan putih, supaya tidak menyilaukan.
@@ -323,7 +402,19 @@ fn colors(theme: usize, dark: bool) -> Colors {
 /// Tinggi kartu pemberitahuan di bawah toolbar.
 const NOTICE: i32 = 66;
 
-struct Fonts { ui: Font, semi: Font, title: Font, hello: Font, big: Font, bold: Font, small: Font, icon: Font, clock: Font, head: Font, tiny: Font }
+struct Fonts {
+    ui: Font,
+    semi: Font,
+    title: Font,
+    hello: Font,
+    big: Font,
+    bold: Font,
+    small: Font,
+    icon: Font,
+    clock: Font,
+    head: Font,
+    tiny: Font,
+}
 
 impl Fonts {
     fn new(d: i32) -> Self {
@@ -522,7 +613,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { label: "Buka lagi tab tertutup", keys: "Ctrl+Shift+T", cmd: Cmd::Reopen, chords: &[ch(VK_T, true, true, false)] },
     Shortcut { label: "Pindah tab", keys: "Ctrl+Tab", cmd: Cmd::NextTab, chords: &[ch(VK_TAB, true, false, false), ch(VK_NEXT, true, false, false)] },
     Shortcut { label: "Tab sebelumnya", keys: "Ctrl+Shift+Tab", cmd: Cmd::PrevTab, chords: &[ch(VK_TAB, true, true, false), ch(VK_PRIOR, true, false, false)] },
-    Shortcut { label: "Kotak alamat", keys: "Ctrl+L", cmd: Cmd::FocusUrl, chords: &[ch(VK_L, true, false, false), ch(VK_K, true, false, false), ch(VK_D, false, false, true), ch(VK_F6, false, false, false)] },
+    Shortcut {
+        label: "Kotak alamat",
+        keys: "Ctrl+L",
+        cmd: Cmd::FocusUrl,
+        chords: &[ch(VK_L, true, false, false), ch(VK_K, true, false, false), ch(VK_D, false, false, true), ch(VK_F6, false, false, false)],
+    },
     Shortcut { label: "Bookmark halaman", keys: "Ctrl+D", cmd: Cmd::Star, chords: &[ch(VK_D, true, false, false)] },
     Shortcut { label: "Bookmark", keys: "Ctrl+Shift+O", cmd: Cmd::Bookmarks, chords: &[ch(VK_O, true, true, false)] },
     Shortcut { label: "Bar bookmark", keys: "Ctrl+Shift+B", cmd: Cmd::ToggleBar, chords: &[ch(VK_B, true, true, false)] },
@@ -541,7 +637,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut { label: "Cari di halaman", keys: "Ctrl+F", cmd: Cmd::Find, chords: &[ch(VK_F, true, false, false)] },
     Shortcut { label: "Cari berikutnya", keys: "F3", cmd: Cmd::FindNext, chords: &[ch(VK_F3, false, false, false)] },
     Shortcut { label: "Cari sebelumnya", keys: "Shift+F3", cmd: Cmd::FindPrev, chords: &[ch(VK_F3, false, true, false)] },
-    Shortcut { label: "Perbesar", keys: "Ctrl+=", cmd: Cmd::ZoomIn, chords: &[ch(VK_OEM_PLUS, true, false, false), ch(VK_OEM_PLUS, true, true, false), ch(VK_ADD, true, false, false)] },
+    Shortcut {
+        label: "Perbesar",
+        keys: "Ctrl+=",
+        cmd: Cmd::ZoomIn,
+        chords: &[ch(VK_OEM_PLUS, true, false, false), ch(VK_OEM_PLUS, true, true, false), ch(VK_ADD, true, false, false)],
+    },
     Shortcut { label: "Perkecil", keys: "Ctrl+-", cmd: Cmd::ZoomOut, chords: &[ch(VK_OEM_MINUS, true, false, false), ch(VK_SUBTRACT, true, false, false)] },
     Shortcut { label: "Ukuran asli", keys: "Ctrl+0", cmd: Cmd::ZoomReset, chords: &[ch(VK_0, true, false, false), ch(VK_NUMPAD0, true, false, false)] },
     Shortcut { label: "Pencarian cepat", keys: "Ctrl+Shift+P", cmd: Cmd::Switcher, chords: &[ch(VK_P, true, true, false)] },
@@ -749,14 +850,11 @@ impl App {
         set.accent = set.accent.min(ui::THEMES.len() - 1);
         set.mode = set.mode.min(2);
         engine::ADBLOCK.set(set.adblock);
-        let marks = load_or(&dir, "bookmark.json", &mut notes)
-            .map(clean_marks)
-            .filter(|m| !m.is_empty())
-            .unwrap_or_else(|| {
-                [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
-                    .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
-                    .to_vec()
-            });
+        let marks = load_or(&dir, "bookmark.json", &mut notes).map(clean_marks).filter(|m| !m.is_empty()).unwrap_or_else(|| {
+            [("Google", "https://www.google.com/"), ("YouTube", "https://www.youtube.com/"), ("Gmail", "https://mail.google.com/")]
+                .map(|(t, u)| Bookmark { url: u.into(), title: t.into() })
+                .to_vec()
+        });
         let tog = [set.adblock, set.bookmark_bar, set.restore, set.live_wall, set.updates, set.side_tabs].map(|b| b as u8 as f32);
         let zoom: HashMap<String, f64> = if private {
             HashMap::new()
@@ -766,7 +864,12 @@ impl App {
         let history = if private { vec![] } else { clean_history(load_or(&dir, "riwayat.json", &mut notes).unwrap_or_default()) };
         let (ext_tx, ext_rx) = std::sync::mpsc::channel();
         let mut app = Self {
-            hwnd, edit, popup, private, set, marks,
+            hwnd,
+            edit,
+            popup,
+            private,
+            set,
+            marks,
             find_hwnd,
             find_edit: HWND(std::ptr::null_mut()),
             find_open: false,
@@ -987,13 +1090,19 @@ impl App {
         if self.bar_hidden() {
             0
         } else {
-            self.s(88) - self.lift() + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 } + if self.news.is_some() { self.s(NOTICE) } else { 0 }
+            self.s(88) - self.lift()
+                + if self.set.bookmark_bar && !self.marks.is_empty() { self.s(32) } else { 0 }
+                + if self.news.is_some() { self.s(NOTICE) } else { 0 }
         }
     }
 
     /// Dengan tab vertikal, toolbar naik mengisi tempat bar tab.
     fn lift(&self) -> i32 {
-        if self.set.side_tabs { self.s(40) } else { 0 }
+        if self.set.side_tabs {
+            self.s(40)
+        } else {
+            0
+        }
     }
     /// Lebar bar tab samping. Di jendela sempit hanya ikonnya.
     fn side_w(&self, w: i32) -> i32 {
@@ -1036,10 +1145,30 @@ impl App {
             id,
             page: if internal { Page::from_url(url) } else { Page::Web },
             url: if internal { String::new() } else { url.into() },
-            title: if internal { String::new() } else if title.is_empty() { host_of(url).into() } else { title.into() },
+            title: if internal {
+                String::new()
+            } else if title.is_empty() {
+                host_of(url).into()
+            } else {
+                title.into()
+            },
             icon: self.icons.get(host_of(url)).cloned(),
-            view: None, creating: false, shown: false, err: None, loading: false, back: false, fwd: false,
-            audio: false, muted: false, downloads: 0, seen: Instant::now(), pip: false, burn: None, pinned: false, group: 0, zoom_host: String::new(),
+            view: None,
+            creating: false,
+            shown: false,
+            err: None,
+            loading: false,
+            back: false,
+            fwd: false,
+            audio: false,
+            muted: false,
+            downloads: 0,
+            seen: Instant::now(),
+            pip: false,
+            burn: None,
+            pinned: false,
+            group: 0,
+            zoom_host: String::new(),
         });
         self.tabs.len() - 1
     }
@@ -1221,10 +1350,8 @@ impl App {
             t.creating = false;
             t.loading = false;
         }
-        self.modals.push(Modal::Msg(format!(
-            "{}\n\n{e}",
-            tr("Mesin web (WebView2 Runtime) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh.")
-        )));
+        self.modals
+            .push(Modal::Msg(format!("{}\n\n{e}", tr("Mesin web (WebView2 Runtime) tidak bisa dijalankan. Pastikan sudah terpasang dan disk tidak penuh."))));
     }
 
     fn open_new(&mut self, url: &str) {
@@ -1389,8 +1516,7 @@ impl App {
             self.save_zoom();
         }
         if self.history_dirty {
-            self.history_dirty =
-                !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
+            self.history_dirty = !Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "riwayat.json", &self.history);
         }
         // Tab Bara tidak pernah ditulis ke disk.
         let s = Session {
@@ -1398,20 +1524,13 @@ impl App {
                 .tabs
                 .iter()
                 .filter(|t| t.burn.is_none())
-                .map(|t| store::SavedTab {
-                    url: t.page.info().map_or(t.url.clone(), |p| p.1.into()),
-                    title: t.title.clone(),
-                    pinned: t.pinned,
-                    group: t.group,
-                })
+                .map(|t| store::SavedTab { url: t.page.info().map_or(t.url.clone(), |p| p.1.into()), title: t.title.clone(), pinned: t.pinned, group: t.group })
                 .collect(),
             active: self.tabs[..self.active].iter().filter(|t| t.burn.is_none()).count(),
             groups: self.groups.clone(),
         };
         let raw = serde_json::to_string(&s).unwrap_or_default();
-        if raw != self.saved_session
-            && Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "sesi.json", &s)
-        {
+        if raw != self.saved_session && Self::store(&self.dir, &mut self.save_warned, &mut self.modals, "sesi.json", &s) {
             self.saved_session = raw;
         }
     }
@@ -1872,8 +1991,7 @@ impl App {
                 }
                 let typing = unsafe { GetFocus() } == self.edit;
                 let inside = p.x >= 0 && p.x < r.right;
-                let want = inside && p.y >= 0 && (p.y <= 1 || self.peek && p.y < self.chrome_h() + self.s(24))
-                    || self.peek && (typing || self.pop.is_some());
+                let want = inside && p.y >= 0 && (p.y <= 1 || self.peek && p.y < self.chrome_h() + self.s(24)) || self.peek && (typing || self.pop.is_some());
                 paint = want != self.peek;
                 self.peek = want;
             }
@@ -2363,13 +2481,26 @@ impl App {
             let inst = HINSTANCE(unsafe { GetWindowLongPtrW(self.find_hwnd, GWLP_HINSTANCE) } as *mut _);
             let Ok(e) = (unsafe {
                 CreateWindowExW(
-                    WINDOW_EX_STYLE(0), w!("EDIT"), None,
+                    WINDOW_EX_STYLE(0),
+                    w!("EDIT"),
+                    None,
                     WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
-                    0, 0, 10, 10, Some(self.find_hwnd), Some(HMENU(2 as _)), Some(inst), None,
+                    0,
+                    0,
+                    10,
+                    10,
+                    Some(self.find_hwnd),
+                    Some(HMENU(2 as _)),
+                    Some(inst),
+                    None,
                 )
-            }) else { return };
+            }) else {
+                return;
+            };
             self.find_edit = e;
-            unsafe { let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1))); }
+            unsafe {
+                let _ = SendMessageW(e, WM_SETFONT, Some(WPARAM(self.fonts.ui.0 .0 as usize)), Some(LPARAM(1)));
+            }
             crate::input::attach(e, crate::input::Role::Find);
         }
         self.find_open = true;
@@ -2587,7 +2718,14 @@ impl App {
     fn switch_rows(&self) -> Vec<SwitchRow> {
         let mut v: Vec<SwitchRow> = Vec::new();
         for t in &self.tabs {
-            v.push(SwitchRow { kind: 0, group: "Tab", title: t.label().to_string(), sub: t.address().to_string(), glyph: "\u{E7C4}", act: SwitchAct::Tab(t.id) });
+            v.push(SwitchRow {
+                kind: 0,
+                group: "Tab",
+                title: t.label().to_string(),
+                sub: t.address().to_string(),
+                glyph: "\u{E7C4}",
+                act: SwitchAct::Tab(t.id),
+            });
         }
         for (u, t) in self.closed.iter().rev().take(10) {
             v.push(SwitchRow {
@@ -2602,7 +2740,14 @@ impl App {
         let mut seen = std::collections::HashSet::new();
         for h in self.history.iter().rev() {
             if seen.insert(h.url.clone()) && seen.len() <= 20 {
-                v.push(SwitchRow { kind: 2, group: "Riwayat", title: h.title.clone(), sub: h.url.clone(), glyph: "\u{E81C}", act: SwitchAct::Url(h.url.clone()) });
+                v.push(SwitchRow {
+                    kind: 2,
+                    group: "Riwayat",
+                    title: h.title.clone(),
+                    sub: h.url.clone(),
+                    glyph: "\u{E81C}",
+                    act: SwitchAct::Url(h.url.clone()),
+                });
             }
         }
         for m in self.marks.iter().take(50) {
@@ -2674,7 +2819,15 @@ impl App {
                 unsafe {
                     let _ = ClientToScreen(self.hwnd, &mut p);
                     let _ = SetWindowPos(self.find_hwnd, Some(HWND_TOP), p.x, p.y, fw, fh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                    let _ = SetWindowPos(self.find_edit, None, self.s(38), self.s(12), (fw - self.s(38) - self.s(104)).max(0), self.s(20), SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(
+                        self.find_edit,
+                        None,
+                        self.s(38),
+                        self.s(12),
+                        (fw - self.s(38) - self.s(104)).max(0),
+                        self.s(20),
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
                     let _ = ShowWindow(self.find_edit, SW_SHOWNA);
                 }
             }
@@ -2902,7 +3055,11 @@ impl App {
 
     fn mouse_move(&mut self, x: i32, y: i32, left: bool) -> bool {
         if let (true, Some(Hit::Tab(id))) = (left, self.pressed) {
-            let at = if self.set.side_tabs { (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37) } else { (x - self.s(10)) / self.tab_w.max(1) };
+            let at = if self.set.side_tabs {
+                (y - self.content.top - self.s(46) + self.side_scroll).max(0) / self.s(37)
+            } else {
+                (x - self.s(10)) / self.tab_w.max(1)
+            };
             let to = at.clamp(0, self.tabs.len() as i32 - 1) as usize;
             if let Some(from) = self.index(id).filter(|f| *f != to) {
                 let t = self.tabs.remove(from);
@@ -3113,7 +3270,8 @@ mod tests {
         assert_eq!(kept.len(), HISTORY_MAX);
         assert_eq!(kept[0].url, "https://x/10");
 
-        let z: HashMap<String, f64> = [("A.com".to_string(), 1.5), ("ok.com".into(), 0.0), ("b c".into(), 2.0), ("d.com".into(), f64::NAN), ("e.com".into(), 1.0)].into();
+        let z: HashMap<String, f64> =
+            [("A.com".to_string(), 1.5), ("ok.com".into(), 0.0), ("b c".into(), 2.0), ("d.com".into(), f64::NAN), ("e.com".into(), 1.0)].into();
         let z = clean_zoom(z);
         assert_eq!(z.get("a.com"), Some(&1.5));
         assert_eq!(z.get("ok.com"), None);

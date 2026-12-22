@@ -126,7 +126,11 @@ fn text(dir: &Path, m: &Value, s: &str) -> String {
 /// Berkas di dalam folder ekstensi; alamat yang keluar dari folder itu tidak dipakai.
 fn page(v: &Value) -> String {
     let p = v.as_str().unwrap_or("").trim_start_matches('/');
-    if p.contains("..") || p.contains(':') || p.contains('\\') { String::new() } else { p.into() }
+    if p.contains("..") || p.contains(':') || p.contains('\\') {
+        String::new()
+    } else {
+        p.into()
+    }
 }
 
 fn access(wants: &[String]) -> Vec<String> {
@@ -136,7 +140,8 @@ fn access(wants: &[String]) -> Vec<String> {
     if wants.iter().any(every) {
         out.push(tr("Membaca dan mengubah isi semua situs yang kamu buka").to_string());
     } else {
-        let mut sites: Vec<&str> = wants.iter().filter(host).filter_map(|w| w.split("://").nth(1)?.split('/').next()).map(|h| h.trim_start_matches("*.")).collect();
+        let mut sites: Vec<&str> =
+            wants.iter().filter(host).filter_map(|w| w.split("://").nth(1)?.split('/').next()).map(|h| h.trim_start_matches("*.")).collect();
         sites.sort();
         sites.dedup();
         if !sites.is_empty() {

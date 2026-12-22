@@ -138,9 +138,7 @@ pub struct Place(pub i32, pub i32, pub i32, pub i32, pub bool);
 /// Nama keluarga paket bila Madify dipasang dari Microsoft Store (MSIX), selain itu None.
 pub fn package() -> Option<String> {
     let (mut b, mut n) = ([0u16; 128], 128u32);
-    let r = unsafe {
-        windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName(&mut n, Some(windows::core::PWSTR(b.as_mut_ptr())))
-    };
+    let r = unsafe { windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName(&mut n, Some(windows::core::PWSTR(b.as_mut_ptr()))) };
     (r.0 == 0 && n > 1).then(|| String::from_utf16_lossy(&b[..n as usize - 1]))
 }
 
@@ -260,9 +258,7 @@ fn encode_query(s: &str) -> String {
 pub fn resolve(input: &str, engine: usize) -> String {
     let text = input.trim();
     let lower = text.to_ascii_lowercase();
-    if ["http://", "https://", "file:///", "madify://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p))
-        || lower == "about:blank"
-    {
+    if ["http://", "https://", "file:///", "madify://", "view-source:", "chrome-extension://"].iter().any(|p| lower.starts_with(p)) || lower == "about:blank" {
         return text.to_string();
     }
     let b = text.as_bytes();
@@ -280,12 +276,9 @@ pub fn resolve(input: &str, engine: usize) -> String {
         let local = host.eq_ignore_ascii_case("localhost");
         let ip = host.parse::<std::net::Ipv4Addr>().is_ok();
         let tld_ok = host.rsplit_once('.').is_some_and(|(name, tld)| {
-            !name.is_empty() && tld.chars().count() >= 2 && tld.chars().all(|c| c.is_alphabetic() || c == '-')
-                || tld.starts_with("xn--")
+            !name.is_empty() && tld.chars().count() >= 2 && tld.chars().all(|c| c.is_alphabetic() || c == '-') || tld.starts_with("xn--")
         });
-        let chars_ok = !host.starts_with('.')
-            && !host.contains("..")
-            && host.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.' || c == '_');
+        let chars_ok = !host.starts_with('.') && !host.contains("..") && host.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.' || c == '_');
         if port_ok && (local || ip) {
             return format!("http://{text}");
         }
@@ -328,33 +321,133 @@ pub fn shields_allowed(off: &[String], url: &str) -> bool {
 
 /// Domain iklan dan pelacak pihak ketiga. Memblokirnya menghemat memori dan kuota.
 pub const BLOCKED: &[&str] = &[
-    "doubleclick.net", "googlesyndication.com", "googleadservices.com", "google-analytics.com",
-    "adservice.google.com", "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "criteo.com",
-    "criteo.net", "taboola.com", "outbrain.com", "rubiconproject.com", "pubmatic.com", "openx.net",
-    "casalemedia.com", "scorecardresearch.com", "quantserve.com", "moatads.com", "adform.net",
-    "smartadserver.com", "bidswitch.net", "yieldmo.com", "sharethrough.com", "3lift.com",
-    "teads.tv", "mgid.com", "revcontent.com", "propellerads.com", "popads.net", "popcash.net",
-    "adsterra.com", "exoclick.com", "hotjar.com", "mouseflow.com", "fullstory.com",
-    "crazyegg.com", "chartbeat.com", "adcolony.com", "serving-sys.com", "media.net",
-    "zedo.com", "adroll.com", "demdex.net", "bluekai.com", "innity.com", "innity.net",
-    "googletagservices.com", "googletagmanager.com", "app-measurement.com", "branch.io", "amplitude.com",
-    "mixpanel.com", "segment.io", "segment.com", "heapanalytics.com", "kissmetrics.com", "ads-twitter.com",
-    "static.ads-twitter.com", "analytics.tiktok.com", "ads.tiktok.com", "pixel.spotify.com",
-    "adeventtracker.spotify.com", "analytics.spotify.com", "ads.yahoo.com", "advertising.com",
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googleadservices.com",
+    "google-analytics.com",
+    "adservice.google.com",
+    "amazon-adsystem.com",
+    "adnxs.com",
+    "adsrvr.org",
+    "criteo.com",
+    "criteo.net",
+    "taboola.com",
+    "outbrain.com",
+    "rubiconproject.com",
+    "pubmatic.com",
+    "openx.net",
+    "casalemedia.com",
+    "scorecardresearch.com",
+    "quantserve.com",
+    "moatads.com",
+    "adform.net",
+    "smartadserver.com",
+    "bidswitch.net",
+    "yieldmo.com",
+    "sharethrough.com",
+    "3lift.com",
+    "teads.tv",
+    "mgid.com",
+    "revcontent.com",
+    "propellerads.com",
+    "popads.net",
+    "popcash.net",
+    "adsterra.com",
+    "exoclick.com",
+    "hotjar.com",
+    "mouseflow.com",
+    "fullstory.com",
+    "crazyegg.com",
+    "chartbeat.com",
+    "adcolony.com",
+    "serving-sys.com",
+    "media.net",
+    "zedo.com",
+    "adroll.com",
+    "demdex.net",
+    "bluekai.com",
+    "innity.com",
+    "innity.net",
+    "googletagservices.com",
+    "googletagmanager.com",
+    "app-measurement.com",
+    "branch.io",
+    "amplitude.com",
+    "mixpanel.com",
+    "segment.io",
+    "segment.com",
+    "heapanalytics.com",
+    "kissmetrics.com",
+    "ads-twitter.com",
+    "static.ads-twitter.com",
+    "analytics.tiktok.com",
+    "ads.tiktok.com",
+    "pixel.spotify.com",
+    "adeventtracker.spotify.com",
+    "analytics.spotify.com",
+    "ads.yahoo.com",
+    "advertising.com",
     // Bursa dan jaringan iklan tambahan (cakupan lebih luas, gaya Brave).
-    "2mdn.net", "indexww.com", "contextweb.com", "lijit.com", "sonobi.com", "spotxchange.com",
-    "spotx.tv", "adsafeprotected.com", "adsymptotic.com", "agkn.com", "rlcdn.com", "crwdcntrl.net",
-    "everesttech.net", "gumgum.com", "districtm.io", "sharethrough.com", "yieldlab.net",
-    "improvedigital.com", "onetag.com", "richaudience.com", "adyoulike.com", "connatix.com",
-    "vidazoo.com", "aniview.com", "primis.tech", "smaato.net", "inmobi.com", "applovin.com",
-    "vungle.com", "chartboost.com", "mopub.com", "tapad.com", "liadm.com", "id5-sync.com",
-    "pubnative.net", "adkernel.com", "smartclip.net", "adtelligent.com", "yieldmo.com",
+    "2mdn.net",
+    "indexww.com",
+    "contextweb.com",
+    "lijit.com",
+    "sonobi.com",
+    "spotxchange.com",
+    "spotx.tv",
+    "adsafeprotected.com",
+    "adsymptotic.com",
+    "agkn.com",
+    "rlcdn.com",
+    "crwdcntrl.net",
+    "everesttech.net",
+    "gumgum.com",
+    "districtm.io",
+    "sharethrough.com",
+    "yieldlab.net",
+    "improvedigital.com",
+    "onetag.com",
+    "richaudience.com",
+    "adyoulike.com",
+    "connatix.com",
+    "vidazoo.com",
+    "aniview.com",
+    "primis.tech",
+    "smaato.net",
+    "inmobi.com",
+    "applovin.com",
+    "vungle.com",
+    "chartboost.com",
+    "mopub.com",
+    "tapad.com",
+    "liadm.com",
+    "id5-sync.com",
+    "pubnative.net",
+    "adkernel.com",
+    "smartclip.net",
+    "adtelligent.com",
+    "yieldmo.com",
     // Pelacak / analitik tambahan.
-    "clarity.ms", "mc.yandex.ru", "matomo.cloud", "stats.wp.com", "quantcast.com",
-    "cxense.com", "permutive.com", "tynt.com", "parsely.com", "nr-data.net", "bugsnag.com",
+    "clarity.ms",
+    "mc.yandex.ru",
+    "matomo.cloud",
+    "stats.wp.com",
+    "quantcast.com",
+    "cxense.com",
+    "permutive.com",
+    "tynt.com",
+    "parsely.com",
+    "nr-data.net",
+    "bugsnag.com",
     // Popunder / iklan agresif.
-    "juicyads.com", "trafficjunky.com", "hilltopads.net", "clickadu.com", "a-mo.net",
-    "admaven.com", "mgid.net", "revcontent.net",
+    "juicyads.com",
+    "trafficjunky.com",
+    "hilltopads.net",
+    "clickadu.com",
+    "a-mo.net",
+    "admaven.com",
+    "mgid.net",
+    "revcontent.net",
 ];
 
 /// Berkas logo situs yang disimpan (favicon), supaya bookmark tetap berlogo setelah dibuka ulang.
@@ -377,14 +470,9 @@ pub fn suggest(q: &str, marks: &[Bookmark], history: &[Visit], max: usize) -> Ve
     if q.is_empty() {
         return out;
     }
-    let all = marks
-        .iter()
-        .map(|b| (&b.url, &b.title))
-        .chain(history.iter().rev().map(|v| (&v.url, &v.title)));
+    let all = marks.iter().map(|b| (&b.url, &b.title)).chain(history.iter().rev().map(|v| (&v.url, &v.title)));
     for (url, title) in all {
-        if (url.to_lowercase().contains(&q) || title.to_lowercase().contains(&q))
-            && !out.iter().any(|o| o.url == *url)
-        {
+        if (url.to_lowercase().contains(&q) || title.to_lowercase().contains(&q)) && !out.iter().any(|o| o.url == *url) {
             out.push(Bookmark { url: url.clone(), title: title.clone() });
             if out.len() == max {
                 break;
@@ -399,9 +487,7 @@ pub fn doh_url(t: &str) -> Option<String> {
     let t = t.trim().trim_end_matches('/');
     let rest = t.strip_prefix("https://").unwrap_or(t);
     let (host, path) = rest.split_once('/').map_or((rest, "dns-query"), |(h, p)| (h, p));
-    let good = host.contains('.')
-        && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c))
-        && path.chars().all(|c| c.is_ascii_graphic());
+    let good = host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:".contains(c)) && path.chars().all(|c| c.is_ascii_graphic());
     good.then(|| format!("https://{host}/{path}"))
 }
 

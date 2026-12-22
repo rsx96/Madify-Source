@@ -130,12 +130,7 @@ impl Font {
             true => w!("Segoe MDL2 Assets"),
             _ => w!("Segoe UI"),
         };
-        Self(unsafe {
-            CreateFontW(
-                -px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face,
-            )
-        })
+        Self(unsafe { CreateFontW(-px, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, face) })
     }
 }
 
@@ -269,12 +264,12 @@ impl Canvas {
     /// Logo Madify: huruf M dari dua lidah api, digambar sebagai vektor.
     pub fn logo(&self, x: i32, y: i32, size: i32) {
         const L: [f32; 38] = [
-            12., 96., 0., 66., 20., 48., 27., 16., 41., 32., 47., 50., 58., 63., 57., 73., 54., 80., 49., 87.,
-            42., 80., 37., 72., 34., 63., 27., 73., 26., 84., 31., 96., 25., 96., 18., 96., 12., 96.,
+            12., 96., 0., 66., 20., 48., 27., 16., 41., 32., 47., 50., 58., 63., 57., 73., 54., 80., 49., 87., 42., 80., 37., 72., 34., 63., 27., 73., 26.,
+            84., 31., 96., 25., 96., 18., 96., 12., 96.,
         ];
         const R: [f32; 38] = [
-            49., 87., 42., 60., 66., 38., 61., 3., 86., 22., 104., 60., 88., 96., 82., 96., 75., 96., 69., 96.,
-            74., 84., 74., 73., 68., 62., 63., 72., 57., 80., 49., 87., 49., 87., 49., 87., 49., 87.,
+            49., 87., 42., 60., 66., 38., 61., 3., 86., 22., 104., 60., 88., 96., 82., 96., 75., 96., 69., 96., 74., 84., 74., 73., 68., 62., 63., 72., 57.,
+            80., 49., 87., 49., 87., 49., 87., 49., 87.,
         ];
         let k = size as f32 / 100.0;
         for (pts, top, bottom, a, b) in [(L, 16.0, 96.0, 0xffff_7a2f, 0xffa3_125e), (R, 3.0, 96.0, 0xffff_d84a, 0xffff_4b2b)] {

@@ -4,14 +4,14 @@ use crate::app::{key_to_cmd, post, Ev, ExtEv};
 use crate::gfx::Image;
 use crate::store::{is_blocked, BLOCKED};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
 use std::path::Path;
+use std::path::PathBuf;
 use std::rc::Rc;
-use windows::Win32::System::Com::IStream;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, E_POINTER, HWND, RECT};
+use windows::Win32::System::Com::IStream;
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Threading::*;
 
@@ -82,8 +82,7 @@ fn write_dns(root: &Path, url: &str) -> bool {
         std::thread::sleep(std::time::Duration::from_millis(40));
     }
     // Baca ulang: mesin yang baru berhenti bisa saja menulis keadaan terakhirnya.
-    let mut v: serde_json::Value =
-        std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let mut v: serde_json::Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| serde_json::json!({}));
     let Some(o) = v.as_object_mut() else { return false };
     o.insert("dns_over_https".into(), want);
     let tmp = root.join("Local State.madify");
@@ -105,7 +104,9 @@ pub fn why_failed(code: i32) -> Option<(&'static str, &'static str)> {
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
         | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS
         | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
-        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya")),
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID => {
+            Some(("Koneksi ke situs ini tidak aman", "Sertifikatnya bermasalah, jadi Madify tidak membukanya"))
+        }
         COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
         | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
         | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
@@ -124,7 +125,8 @@ pub fn create_env(dir: &Path, dns: &str) -> Res<()> {
     unsafe {
         // Cache disk dibatasi 100 MB; tab dari situs yang sama berbagi satu proses.
         let mut args = "--disk-cache-size=104857600 --process-per-site \
-                        --disable-features=msWebOOUI,msPdfOOUI".to_string();
+                        --disable-features=msWebOOUI,msPdfOOUI"
+            .to_string();
         if let Ok(extra) = std::env::var("MADIFY_ARGS") {
             args = extra; // untuk membandingkan setelan mesin
         }
@@ -387,17 +389,8 @@ impl View {
                     let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
                     a.ResourceContext(&mut ctx)?;
                     let req = a.Request()?;
-                    if ADBLOCK.get()
-                        && shield.get()
-                        && ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
-                        && is_blocked(&read(|p| req.Uri(p)))
-                    {
-                        let r = env.CreateWebResourceResponse(
-                            None,
-                            403,
-                            &HSTRING::from("Blocked"),
-                            &HSTRING::new(),
-                        )?;
+                    if ADBLOCK.get() && shield.get() && ctx != COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && is_blocked(&read(|p| req.Uri(p))) {
+                        let r = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
                         a.SetResponse(&r)?;
                         blocked.set(blocked.get() + 1);
                         BLOCK_COUNT.set(BLOCK_COUNT.get() + 1);
@@ -411,9 +404,7 @@ impl View {
                     let Some(a) = a else { return Ok(()) };
                     let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
                     a.KeyEventKind(&mut kind)?;
-                    if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                        && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
-                    {
+                    if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
                         return Ok(());
                     }
                     let mut vk = 0;
@@ -644,7 +635,13 @@ impl View {
     pub fn find_next(&self, id: u64, term: &str, back: bool) {
         match &self.find {
             Some(f) => {
-                let _ = unsafe { if back { f.FindPrevious() } else { f.FindNext() } };
+                let _ = unsafe {
+                    if back {
+                        f.FindPrevious()
+                    } else {
+                        f.FindNext()
+                    }
+                };
             }
             None => self.find_js(id, term, back),
         }
@@ -1016,10 +1013,7 @@ fn private_bytes(pid: u32) -> Option<u64> {
 /// Nama proses dan memori privatnya (angka yang sama dengan kolom Memory di Task Manager).
 pub fn memory_report(env: Option<&Env>) -> Vec<(String, u64)> {
     let mut out = vec![("Aplikasi Madify (Rust)".to_string(), private_bytes(std::process::id()).unwrap_or(0))];
-    let Some(list) = env
-        .and_then(|e| e.cast::<ICoreWebView2Environment8>().ok())
-        .and_then(|e| unsafe { e.GetProcessInfos().ok() })
-    else {
+    let Some(list) = env.and_then(|e| e.cast::<ICoreWebView2Environment8>().ok()).and_then(|e| unsafe { e.GetProcessInfos().ok() }) else {
         return out;
     };
     let mut n = 0;
