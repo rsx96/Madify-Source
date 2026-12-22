@@ -1092,20 +1092,13 @@ impl App {
                 y += rh + gap;
             }
             5 => {
-                const KEYS: [(&str, &str); 16] = [
-                    ("Tab baru", "Ctrl+T"), ("Tab Bara", "Ctrl+Shift+E"), ("Tutup tab", "Ctrl+W"),
-                    ("Buka lagi tab tertutup", "Ctrl+Shift+T"), ("Pindah tab", "Ctrl+Tab"), ("Kotak alamat", "Ctrl+L"),
-                    ("Bookmark halaman", "Ctrl+D"), ("Riwayat", "Ctrl+H"), ("Unduhan", "Ctrl+J"), ("Cari di halaman", "Ctrl+F"),
-                    ("Jendela privat", "Ctrl+Shift+N"), ("Muat ulang", "F5"), ("Layar penuh", "F11"), ("Home page", "Alt+Home"),
-                    ("Video di jendela kecil", "Alt+P"), ("Tab vertikal", "Ctrl+Shift+,"),
-                ];
                 let cols = if w >= s(620) { 2 } else { 1 };
                 let cw = (w - (cols - 1) * gap) / cols;
-                for (i, (name, keys)) in KEYS.iter().enumerate() {
+                for (i, sc) in super::SHORTCUTS.iter().enumerate() {
                     let r = rect(x + (i as i32 % cols) * (cw + gap), y + (i as i32 / cols) * s(58), cw, s(50));
                     self.card(&c, &r, 0.0);
                     let mut kx = r.right - s(12);
-                    for key in keys.split('+').rev() {
+                    for key in sc.keys.split('+').rev() {
                         let kw = (c.text_width(key, &self.fonts.semi) + s(18)).max(s(30));
                         let kr = rect(kx - kw, r.top + s(11), kw, s(27));
                         c.round(&RECT { bottom: kr.bottom + s(2), ..kr }, s(7), op(lerp(k.hover, ac, 0.35)));
@@ -1113,9 +1106,9 @@ impl App {
                         c.text(key, &kr, &self.fonts.semi, k.text, CENTER);
                         kx -= kw + s(6);
                     }
-                    c.text(tr(name), &RECT { left: r.left + s(18), top: r.top, right: kx, bottom: r.bottom }, &self.fonts.bold, k.text, LEFT);
+                    c.text(tr(sc.label), &RECT { left: r.left + s(18), top: r.top, right: kx, bottom: r.bottom }, &self.fonts.bold, k.text, LEFT);
                 }
-                y += (KEYS.len() as i32 + cols - 1) / cols * s(58);
+                y += (super::SHORTCUTS.len() as i32 + cols - 1) / cols * s(58);
             }
             6 => {
                 self.account_card(&c, rect(x, y, w, s(104)));

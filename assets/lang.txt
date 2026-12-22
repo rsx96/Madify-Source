@@ -360,3 +360,7 @@ Potong|Cut|Cortar|剪切
 Salin|Copy|Copiar|复制
 Tempel|Paste|Pegar|粘贴
 Pilih semua|Select all|Seleccionar todo|全选
+Tab sebelumnya|Previous tab|Pestaña anterior|上一个标签页
+Bar bookmark|Bookmarks bar|Barra de marcadores|书签栏
+Maju|Forward|Adelante|前进
+Alat pengembang|Developer tools|Herramientas de desarrollo|开发者工具

@@ -541,6 +541,9 @@ impl View {
             let _ = unsafe { w.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER) };
         }
     }
+    pub fn open_devtools(&self) {
+        let _ = unsafe { self.web.OpenDevToolsWindow() };
+    }
     /// Samakan ekstensi yang dimuat mesin dengan daftar (id, folder, nyala, dihapus).
     /// Ekstensi yang tidak ada di daftar tidak disentuh: itu bawaan mesin.
     pub fn sync_exts(&self, want: Vec<(String, PathBuf, bool, bool)>) {

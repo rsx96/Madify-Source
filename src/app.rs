@@ -64,7 +64,7 @@ pub enum Cmd {
     NewTab, CloseTab, Reopen, NextTab, PrevTab, TabN(usize), FocusUrl, Reload, Back, Forward, Home,
     Star, History, Bookmarks, Downloads, Settings, Memory, Private, ToggleBar, Fullscreen, Print,
     ZoomIn, ZoomOut, ZoomReset, Quit, Burn, Unfull,
-    Pip, SideTabs, Extensions, Reader,
+    Pip, SideTabs, Extensions, Reader, DevTools,
 }
 
 pub enum ExtEv {
@@ -454,49 +454,60 @@ pub fn key_to_cmd(vk: u16) -> Option<Cmd> {
     map_key(vk, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Chord {
+    pub vk: u16,
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+pub struct Shortcut {
+    pub label: &'static str,
+    pub keys: &'static str,
+    pub cmd: Cmd,
+    pub chords: &'static [Chord],
+}
+
+const fn ch(vk: VIRTUAL_KEY, ctrl: bool, shift: bool, alt: bool) -> Chord {
+    Chord { vk: vk.0, ctrl, shift, alt }
+}
+
+/// Satu sumber untuk pemetaan tombol keyboard dan daftar pintasan di Pengaturan.
+pub const SHORTCUTS: &[Shortcut] = &[
+    Shortcut { label: "Tab baru", keys: "Ctrl+T", cmd: Cmd::NewTab, chords: &[ch(VK_T, true, false, false), ch(VK_N, true, false, false)] },
+    Shortcut { label: "Tab Bara", keys: "Ctrl+Shift+E", cmd: Cmd::Burn, chords: &[ch(VK_E, true, true, false)] },
+    Shortcut { label: "Tutup tab", keys: "Ctrl+W", cmd: Cmd::CloseTab, chords: &[ch(VK_W, true, false, false), ch(VK_F4, true, false, false)] },
+    Shortcut { label: "Buka lagi tab tertutup", keys: "Ctrl+Shift+T", cmd: Cmd::Reopen, chords: &[ch(VK_T, true, true, false)] },
+    Shortcut { label: "Pindah tab", keys: "Ctrl+Tab", cmd: Cmd::NextTab, chords: &[ch(VK_TAB, true, false, false), ch(VK_NEXT, true, false, false)] },
+    Shortcut { label: "Tab sebelumnya", keys: "Ctrl+Shift+Tab", cmd: Cmd::PrevTab, chords: &[ch(VK_TAB, true, true, false), ch(VK_PRIOR, true, false, false)] },
+    Shortcut { label: "Kotak alamat", keys: "Ctrl+L", cmd: Cmd::FocusUrl, chords: &[ch(VK_L, true, false, false), ch(VK_K, true, false, false), ch(VK_D, false, false, true), ch(VK_F6, false, false, false)] },
+    Shortcut { label: "Bookmark halaman", keys: "Ctrl+D", cmd: Cmd::Star, chords: &[ch(VK_D, true, false, false)] },
+    Shortcut { label: "Bookmark", keys: "Ctrl+Shift+O", cmd: Cmd::Bookmarks, chords: &[ch(VK_O, true, true, false)] },
+    Shortcut { label: "Bar bookmark", keys: "Ctrl+Shift+B", cmd: Cmd::ToggleBar, chords: &[ch(VK_B, true, true, false)] },
+    Shortcut { label: "Riwayat", keys: "Ctrl+H", cmd: Cmd::History, chords: &[ch(VK_H, true, false, false)] },
+    Shortcut { label: "Unduhan", keys: "Ctrl+J", cmd: Cmd::Downloads, chords: &[ch(VK_J, true, false, false)] },
+    Shortcut { label: "Cetak", keys: "Ctrl+P", cmd: Cmd::Print, chords: &[ch(VK_P, true, false, false)] },
+    Shortcut { label: "Jendela privat", keys: "Ctrl+Shift+N", cmd: Cmd::Private, chords: &[ch(VK_N, true, true, false)] },
+    Shortcut { label: "Muat ulang", keys: "F5", cmd: Cmd::Reload, chords: &[ch(VK_F5, false, false, false), ch(VK_R, true, false, false)] },
+    Shortcut { label: "Kembali", keys: "Alt+Left", cmd: Cmd::Back, chords: &[ch(VK_LEFT, false, false, true)] },
+    Shortcut { label: "Maju", keys: "Alt+Right", cmd: Cmd::Forward, chords: &[ch(VK_RIGHT, false, false, true)] },
+    Shortcut { label: "Layar penuh", keys: "F11", cmd: Cmd::Fullscreen, chords: &[ch(VK_F11, false, false, false)] },
+    Shortcut { label: "Home page", keys: "Alt+Home", cmd: Cmd::Home, chords: &[ch(VK_HOME, false, false, true)] },
+    Shortcut { label: "Video di jendela kecil", keys: "Alt+P", cmd: Cmd::Pip, chords: &[ch(VK_P, false, false, true)] },
+    Shortcut { label: "Tab vertikal", keys: "Ctrl+Shift+,", cmd: Cmd::SideTabs, chords: &[ch(VK_OEM_COMMA, true, true, false)] },
+    Shortcut { label: "Alat pengembang", keys: "F12", cmd: Cmd::DevTools, chords: &[ch(VK_F12, false, false, false), ch(VK_I, true, true, false)] },
+];
+
 fn map_key(vk: u16, ctrl: bool, shift: bool, alt: bool) -> Option<Cmd> {
-    use Cmd::*;
-    let v = VIRTUAL_KEY(vk);
-    Some(match (ctrl, shift, alt) {
-        (true, false, false) => match v {
-            VK_T | VK_N => NewTab,
-            VK_W | VK_F4 => CloseTab,
-            VK_L | VK_K => FocusUrl,
-            VK_R => Reload,
-            VK_D => Star,
-            VK_H => History,
-            VK_J => Downloads,
-            VK_TAB | VK_NEXT => NextTab,
-            VK_PRIOR => PrevTab,
-            _ if (0x31..=0x39).contains(&vk) => TabN((vk - 0x31) as usize),
-            _ => return None,
-        },
-        (true, true, false) => match v {
-            VK_T => Reopen,
-            VK_N => Private,
-            VK_B => ToggleBar,
-            VK_O => Bookmarks,
-            VK_E => Burn,
-            VK_OEM_COMMA => SideTabs,
-            VK_TAB => PrevTab,
-            _ => return None,
-        },
-        (false, false, true) => match v {
-            VK_LEFT => Back,
-            VK_RIGHT => Forward,
-            VK_HOME => Home,
-            VK_D => FocusUrl,
-            VK_P => Pip,
-            _ => return None,
-        },
-        (false, false, false) => match v {
-            VK_F5 => Reload,
-            VK_F6 => FocusUrl,
-            VK_F11 => Fullscreen,
-            _ => return None,
-        },
-        _ => return None,
-    })
+    let want = Chord { vk, ctrl, shift, alt };
+    if let Some(s) = SHORTCUTS.iter().find(|s| s.chords.contains(&want)) {
+        return Some(s.cmd);
+    }
+    if ctrl && !shift && !alt && (0x31..=0x39).contains(&vk) {
+        return Some(Cmd::TabN((vk - 0x31) as usize));
+    }
+    None
 }
 
 impl App {
@@ -1790,7 +1801,7 @@ impl App {
                 self.set.side_tabs = !self.set.side_tabs;
                 self.save_settings();
             }
-            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
+            Cmd::Pip | Cmd::Reader | Cmd::Print | Cmd::DevTools | Cmd::ZoomIn | Cmd::ZoomOut | Cmd::ZoomReset => {
                 let dark = self.dark;
                 let t = self.cur();
                 match (t.page, &t.view) {
@@ -1798,6 +1809,7 @@ impl App {
                         Cmd::Pip => v.pip(t.id),
                         Cmd::Reader => v.reader(dark),
                         Cmd::Print => v.print(),
+                        Cmd::DevTools => v.open_devtools(),
                         Cmd::ZoomIn => v.zoom(0.1),
                         Cmd::ZoomOut => v.zoom(-0.1),
                         _ => v.zoom(0.0),
@@ -2316,10 +2328,51 @@ mod tests {
         assert_eq!(map_key(VK_T.0, true, true, false), Some(Cmd::Reopen));
         assert_eq!(map_key(VK_E.0, true, true, false), Some(Cmd::Burn));
         assert_eq!(map_key(VK_P.0, false, false, true), Some(Cmd::Pip));
+        assert_eq!(map_key(VK_P.0, true, false, false), Some(Cmd::Print));
+        assert_eq!(map_key(VK_F12.0, false, false, false), Some(Cmd::DevTools));
+        assert_eq!(map_key(VK_I.0, true, true, false), Some(Cmd::DevTools));
         assert_eq!(map_key(0x39, true, false, false), Some(Cmd::TabN(8)));
         assert_eq!(map_key(VK_T.0, false, false, false), None);
         // AltGr (Ctrl+Alt) dipakai untuk mengetik, bukan pintasan.
         assert_eq!(map_key(VK_D.0, true, false, true), None);
+    }
+
+    fn parse_chord(s: &str) -> Chord {
+        let (mut ctrl, mut shift, mut alt, mut vk) = (false, false, false, 0u16);
+        for part in s.split('+') {
+            match part {
+                "Ctrl" => ctrl = true,
+                "Shift" => shift = true,
+                "Alt" => alt = true,
+                "Tab" => vk = VK_TAB.0,
+                "Home" => vk = VK_HOME.0,
+                "Left" => vk = VK_LEFT.0,
+                "Right" => vk = VK_RIGHT.0,
+                "F5" => vk = VK_F5.0,
+                "F11" => vk = VK_F11.0,
+                "F12" => vk = VK_F12.0,
+                "," => vk = VK_OEM_COMMA.0,
+                "" => {}
+                k if k.len() == 1 => vk = k.as_bytes()[0].to_ascii_uppercase() as u16,
+                other => panic!("tombol tidak dikenal: {other}"),
+            }
+        }
+        assert_ne!(vk, 0, "pintasan kosong: {s}");
+        Chord { vk, ctrl, shift, alt }
+    }
+
+    #[test]
+    fn tabel_pintasan() {
+        let mut seen = std::collections::HashSet::new();
+        for s in SHORTCUTS {
+            assert!(!s.chords.is_empty(), "tanpa tombol: {}", s.label);
+            let shown = parse_chord(s.keys);
+            assert!(s.chords.contains(&shown), "label {} tidak cocok dengan chord {}", s.keys, s.label);
+            for ch in s.chords {
+                assert!(seen.insert(*ch), "tombol ganda pada {}", s.label);
+                assert_eq!(map_key(ch.vk, ch.ctrl, ch.shift, ch.alt), Some(s.cmd), "gagal untuk {}", s.label);
+            }
+        }
     }
 
     #[test]
